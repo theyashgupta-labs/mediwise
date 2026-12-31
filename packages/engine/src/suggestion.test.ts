@@ -193,6 +193,39 @@ describe("trendSuggestion", () => {
     },
   );
 
+  test.each([
+    {
+      locale: "en",
+      earlier: "The earlier readings do not agree.",
+      later: "The latest readings do not agree.",
+      caution: "Do not start a supplement on your own.",
+    },
+    {
+      locale: "hi",
+      earlier: "पहले की रीडिंग अलग हैं।",
+      later: "सबसे नई रीडिंग अलग हैं।",
+      caution: "अपने आप सप्लीमेंट शुरू न करें।",
+    },
+  ] as const)("disputed inputs use the right advice and date in $locale", (copy) => {
+    const { locale, earlier, later, caution } = copy;
+    const latest = input({
+      markerKey: "vitamin_d",
+      value: 10,
+      status: "risk",
+      direction: "worsening",
+      optimalLow: 30,
+      optimalHigh: 100,
+      disputedValue: true,
+    });
+    const precaution = `${caution} ${doctorLine[locale]}`;
+    expect(trendSuggestion(latest, locale)).toBe(precaution);
+    const earlierConflict = trendConflictSuggestion(latest, locale, false);
+    expect(earlierConflict.startsWith(earlier)).toBe(true);
+    expect(earlierConflict.endsWith(precaution)).toBe(true);
+    const laterConflict = trendConflictSuggestion(input({ status: "unknown" }), locale, "later");
+    expect(laterConflict.startsWith(later)).toBe(true);
+  });
+
   const statuses: MarkerStatus[] = ["optimal", "watch", "risk", "unknown"];
   const directions: TrendDirection[] = ["improving", "worsening", "stable"];
   const every = [...markers, ...derived].flatMap((entry) =>

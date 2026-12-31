@@ -337,17 +337,16 @@ export async function currentYearReviewIntroHash(userId: string, profileId: stri
 function reviewConflicts(
   series: Loaded["series"],
   readings: Awaited<ReturnType<typeof loadSeries>>["readings"],
-  dates: Map<string, string>,
+  from: string,
 ) {
   type Day = NonNullable<ReturnType<typeof watchConflict>>;
   const byMarker = new Map<string, Day[]>();
   if (!readings) return [];
-  for (const day of readings.values()) {
-    if (day.length < 2) continue;
-    const [first] = day;
-    const markerKey = first?.markerKey;
-    const date = first && dates.get(first.reportId);
-    if (!markerKey || !date) continue;
+  for (const [key, day] of readings) {
+    const markerKey = day[0]?.markerKey;
+    if (day.length < 2 || !markerKey) continue;
+    const date = key.slice(markerKey.length + 1);
+    if (date < from) continue;
     const conflict = watchConflict(readings, markerKey, date);
     if (!conflict) continue;
     const days = byMarker.get(markerKey) ?? [];
@@ -367,15 +366,13 @@ async function loadReview(userId: string, profileId: string) {
   if (!review) {
     throw new AppError(404, "A year in review needs two reports from one year");
   }
-  const dates = new Map(
-    reports
-      .map((report) => [report.id, visitDate(report)] as const)
-      .filter(([, date]) => date >= review.from),
-  );
-  const conflicts = reviewConflicts(series, readings, dates);
+  const reportIds = reports
+    .filter((report) => visitDate(report) >= review.from)
+    .map(({ id }) => id);
+  const conflicts = reviewConflicts(series, readings, review.from);
   return {
     review,
-    reportIds: [...dates.keys()],
+    reportIds,
     presentation: { ...(conflicts.length > 0 && { conflicts }) },
   };
 }

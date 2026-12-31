@@ -588,3 +588,83 @@ test.each(["the last usable pair is removed", "the reload fails"])(
     expect(insertLostUsage).toHaveBeenCalledOnce();
   },
 );
+
+test("year review adds in-window text evidence and preserves the facts", async () => {
+  const older = { ...first, id: "old", collectedAt: "2023-01-01" };
+  const last = { ...first, id: "b", collectedAt: "2025-05-01" };
+  const middle = { ...first, id: "middle", collectedAt: "2025-03-01" };
+  const reportRows = [older, first, middle, last];
+  const hbsag = { markerKey: "hbsag", unit: null, labName: "Lab A" };
+  const glucose = {
+    markerKey: "glucose_fasting",
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  const baseline = [
+    { ...hbsag, reportId: first.id, value: 2, status: null },
+    { ...glucose, reportId: first.id, value: 90, status: "optimal" },
+    { ...glucose, reportId: last.id, value: 160, status: "risk" },
+  ];
+  const negative = { ...hbsag, value: null, valueText: "Negative", status: "optimal" };
+  const positive = {
+    ...hbsag,
+    value: null,
+    valueText: "Positive",
+    status: "risk",
+    labName: "Lab B",
+  };
+  const rows = [
+    ...baseline,
+    { ...negative, reportId: older.id },
+    { ...positive, reportId: older.id },
+    { ...negative, reportId: last.id },
+    { ...positive, reportId: last.id },
+    { ...negative, reportId: middle.id },
+    { ...positive, reportId: middle.id },
+  ];
+  listDoneReports
+    .mockResolvedValueOnce(reportRows)
+    .mockResolvedValueOnce(reportRows)
+    .mockResolvedValueOnce(reportRows)
+    .mockResolvedValueOnce(reportRows);
+  listMarkerRows
+    .mockResolvedValueOnce(baseline)
+    .mockResolvedValueOnce(baseline)
+    .mockResolvedValueOnce(rows)
+    .mockResolvedValueOnce(rows);
+  findIntro.mockResolvedValueOnce(null);
+
+  const base = await getYearReview("owner", "p");
+  const hash = await currentYearReviewIntroHash("owner", "p");
+  const { conflicts, ...legacy } = await getYearReview("owner", "p");
+  expect(legacy).toEqual(base);
+  expect(legacy.measuredOnce).toMatchObject([
+    { markerKey: "hbsag", value: 2, status: "unknown", date: first.collectedAt },
+  ]);
+  expect(legacy.moved).toMatchObject([{ markerKey: glucose.markerKey, direction: "worsened" }]);
+  expect(conflicts).toMatchObject([
+    {
+      markerKey: "hbsag",
+      days: [
+        {
+          date: middle.collectedAt,
+          readings: [],
+          textReadings: [
+            { reportId: middle.id, valueText: "Negative", status: "optimal", labName: "Lab A" },
+            { reportId: middle.id, valueText: "Positive", status: "risk", labName: "Lab B" },
+          ],
+        },
+        {
+          date: last.collectedAt,
+          readings: [],
+          textReadings: [
+            { reportId: last.id, valueText: "Negative", status: "optimal", labName: "Lab A" },
+            { reportId: last.id, valueText: "Positive", status: "risk", labName: "Lab B" },
+          ],
+        },
+      ],
+    },
+  ]);
+  expect(await currentYearReviewIntroHash("owner", "p")).toBe(hash);
+});

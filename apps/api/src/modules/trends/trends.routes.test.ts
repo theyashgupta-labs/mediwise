@@ -1,4 +1,4 @@
-import { runEngine } from "@mediwise/engine";
+import { doctorLine, runEngine } from "@mediwise/engine";
 import { Hono } from "hono";
 import { beforeEach, expect, test, vi } from "vitest";
 import { handleError } from "../../common/problem.js";
@@ -132,8 +132,8 @@ const app = new Hono<AuthEnv>()
   .route("/compare", compareRoutes);
 app.onError(handleError);
 
-const json = async (path: string, user = "alice") => {
-  const res = await app.request(path, { headers: { "x-user": user } });
+const json = async (path: string, user = "alice", locale = "en") => {
+  const res = await app.request(path, { headers: { "x-user": user, "accept-language": locale } });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 };
 
@@ -1384,6 +1384,359 @@ test.each([
   } else {
     expect(point?.conflict).toBeUndefined();
   }
+});
+
+test.each([false, true])("text-only detail requires opt-in, multiple reports %s", async (split) => {
+  const date = "2025-07-10";
+  const reportId = split ? ids.third : ids.second;
+  if (split) store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: date });
+  const listUrl = `/trends?profileId=${ids.profile}`;
+  const detailUrl = `/trends/hbsag?profileId=${ids.profile}`;
+  const baseList = await json(listUrl);
+  const baseDetail = await json(detailUrl);
+  const marker = { markerKey: "hbsag", value: null, unit: null };
+  const negative = {
+    reportId: ids.second,
+    valueText: "Negative",
+    status: "optimal",
+    labName: "Lab A",
+  } as const;
+  const positive = { reportId, valueText: " Positive ", status: "risk", labName: "Lab B" } as const;
+  store.rows.push(
+    { ...marker, ...negative },
+    { ...marker, ...positive },
+    { ...marker, ...positive, labName: " lab   b " },
+    { ...marker, ...positive, valueText: "Trace", status: null },
+  );
+
+  expect(await json(detailUrl)).toEqual(baseDetail);
+  expect(baseDetail.status).toBe(404);
+  const detail = await json(`${detailUrl}&textConflicts=1`);
+  expect(detail.status).toBe(200);
+  expect(detail.body).toMatchObject({
+    markerKey: "hbsag",
+    category: "other",
+    points: [],
+    unit: null,
+    labCount: 0,
+    latestStatus: "unknown",
+    change: null,
+    direction: "stable",
+    calibratedRange: null,
+    suggestion: null,
+    conflicting: true,
+    textConflicts: [{ date, readings: [], textReadings: [negative, positive] }],
+  });
+  const { body } = await json(listUrl);
+  const { textConflictMarkers, latestConflictKeys, conflictCategories, ...legacy } = body;
+  expect(textConflictMarkers).toEqual([detail.body]);
+  expect(latestConflictKeys).toEqual(["hbsag"]);
+  expect(conflictCategories).toMatchObject([{ key: "other" }]);
+  expect(legacy).toEqual(baseList.body);
+
+  store.rows.splice(-3, 2);
+  expect(await json(`${detailUrl}&textConflicts=1`)).toEqual(baseDetail);
+});
+
+test.each([
+  ["en", "The latest readings do not agree."],
+  ["hi", "सबसे नई रीडिंग अलग हैं।"],
+])(
+  "a later text conflict in %s leaves the earlier unassessed chart point intact",
+  async (locale, disagreement) => {
+    const markerKey = "hbsag";
+    const marker = { markerKey, unit: null };
+    store.rows.push({ ...marker, reportId: ids.first, value: 2, status: null });
+    const url = `/trends/${markerKey}?profileId=${ids.profile}`;
+    const base = await json(url, "alice", locale);
+    store.rows.push(
+      { ...marker, reportId: ids.second, value: null, valueText: "Negative", status: "optimal" },
+      { ...marker, reportId: ids.second, value: null, valueText: "Positive", status: "risk" },
+    );
+
+    const detail = await json(url, "alice", locale);
+    const { textConflicts, conflicting, conflictSuggestion, ...legacy } = detail.body;
+    expect(legacy).toEqual(base.body);
+    expect(legacy.points).toMatchObject([{ value: 2, status: "unknown", sameDay: [] }]);
+    expect(conflicting).toBe(true);
+    expect(conflictSuggestion).toContain(disagreement);
+    expect(textConflicts).toMatchObject([{ date: "2025-07-10", readings: [] }]);
+    const list = await json(`/trends?profileId=${ids.profile}`, "alice", locale);
+    expect(list.body.textConflictMarkers).toEqual([detail.body]);
+  },
+);
+
+test.each([false, true])(
+  "mixed evidence keeps both watch dates and existing worsening %s",
+  async (worsening) => {
+    const markerKey = worsening ? "hdl_cholesterol" : "ldl_cholesterol";
+    const url = `/trends/${markerKey}?profileId=${ids.profile}`;
+    const listUrl = `/trends?profileId=${ids.profile}`;
+    const base = (await json(url)).body;
+    const baseList = (await json(listUrl)).body;
+    const row = { markerKey, value: null, valueText: "  Result  ", unit: "text" };
+    store.rows.push(
+      { ...row, reportId: ids.first, status: "watch" },
+      { ...row, reportId: ids.second, status: "risk" },
+    );
+    const { body } = await json(url);
+    const { textConflicts, conflicting, conflictDirection, conflictSuggestion, ...legacy } = body;
+    const dates = ["2025-01-10", "2025-07-10"];
+    const days = ([ids.first, ids.second] as const).map((reportId, index) => ({
+      date: dates[index],
+      readings: [expect.objectContaining({ reportId, unit: "mg/dL", value: expect.any(Number) })],
+      textReadings: [
+        { reportId, valueText: row.valueText, status: index ? "risk" : "watch", labName: "Lab" },
+      ],
+    }));
+    expect(textConflicts).toMatchObject(days);
+    expect(conflicting).toBe(true);
+    expect(conflictDirection).toBeNull();
+    expect(conflictSuggestion).toContain("Ask your doctor which reading to use");
+    if (worsening) {
+      expect(legacy).toEqual(base);
+      expect(conflictSuggestion).toContain(base.suggestion);
+    } else {
+      expect(base.direction).toBe("improving");
+      expect(legacy.direction).toBe("stable");
+      expect(legacy.suggestion).not.toContain("moves toward");
+      expect({ ...legacy, suggestion: base.suggestion, direction: base.direction }).toEqual(base);
+    }
+    const list = (await json(listUrl)).body;
+    expect(list.markers).toContainEqual(body);
+    const watch = baseList.attention as { markerKey: string; direction: string }[];
+    expect(watch.find((item) => item.markerKey === markerKey)?.direction).toBe(
+      worsening ? "worsening" : "improving",
+    );
+    expect(list.attention).toEqual(
+      watch.map((item) =>
+        item.markerKey === markerKey && item.direction === "improving"
+          ? { ...item, direction: "stable" }
+          : item,
+      ),
+    );
+    expect(list.attentionConflicts).toMatchObject([
+      { markerKey, current: days[1], previous: days[0] },
+    ]);
+    expect(list).not.toHaveProperty("textConflictMarkers");
+  },
+);
+
+test("a clean newer text day leaves a disputed numeric baseline visible", async () => {
+  const markerKey = "ldl_cholesterol";
+  const marker = { markerKey, value: null, valueText: "Result", unit: null };
+  store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: "2025-09-10" });
+  store.rows.push(
+    { ...marker, reportId: ids.first, status: "optimal" },
+    { ...marker, reportId: ids.third, status: "watch" },
+  );
+  const list = (await json(`/trends?profileId=${ids.profile}`)).body;
+  expect(list).not.toHaveProperty("latestConflictKeys");
+  expect(list.markers).toContainEqual(
+    expect.objectContaining({
+      markerKey,
+      conflictDirection: null,
+      direction: "stable",
+      textConflicts: [expect.objectContaining({ date: "2025-01-10" })],
+    }),
+  );
+  expect(list.attentionConflicts).toMatchObject([{ markerKey, previous: { date: "2025-01-10" } }]);
+  expect((list.attentionConflicts as object[])[0]).not.toHaveProperty("current");
+});
+
+test("a numeric-only Watch disagreement keeps the improving row", async () => {
+  const markerKey = "ldl_cholesterol";
+  const url = `/trends?profileId=${ids.profile}`;
+  const before = (await json(url)).body;
+  store.rows.unshift({
+    markerKey,
+    reportId: ids.second,
+    value: 80,
+    status: "optimal",
+    unit: "mg/dL",
+  });
+  const { body } = await json(url);
+  expect(body.attention).toEqual(before.attention);
+  expect(body.attention).toContainEqual(
+    expect.objectContaining({ markerKey, direction: "improving" }),
+  );
+  expect(body.attentionConflicts).toEqual([
+    {
+      markerKey,
+      current: {
+        date: "2025-07-10",
+        readings: [
+          { reportId: ids.second, value: 80, status: "optimal", unit: "mg/dL", labName: "Lab" },
+          { reportId: ids.second, value: 120, status: "watch", unit: "mg/dL", labName: "Lab" },
+        ],
+      },
+    },
+  ]);
+});
+
+const disputedVitaminDLocales = [
+  {
+    locale: "en",
+    earlier: "The earlier readings do not agree.",
+    precaution: "Do not start a supplement on your own.",
+    supplement: "Ask if a supplement",
+  },
+  {
+    locale: "hi",
+    earlier: "पहले की रीडिंग अलग हैं।",
+    precaution: "अपने आप सप्लीमेंट शुरू न करें।",
+    supplement: "के लिए सप्लीमेंट आपके लिए ठीक है",
+  },
+] as const;
+
+test.each(disputedVitaminDLocales)(
+  "a clean newer text day in $locale keeps the precaution for a disputed low number",
+  async ({ locale, earlier, precaution, supplement }) => {
+    const markerKey = "vitamin_d";
+    const marker = { markerKey, unit: "ng/mL", calibratedLow: 30, calibratedHigh: 100 };
+    const text = {
+      markerKey,
+      value: null,
+      valueText: "Normal",
+      unit: null,
+      status: "optimal" as const,
+    };
+    const url = `/trends/${markerKey}?profileId=${ids.profile}`;
+    store.rows.push(
+      { ...marker, reportId: ids.first, value: 20, status: "watch" },
+      { ...marker, reportId: ids.second, value: 10, status: "risk" },
+    );
+    expect((await json(url, "alice", locale)).body.suggestion).toContain(supplement);
+
+    store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: "2025-09-10" });
+    store.rows.push(
+      { ...text, reportId: ids.second },
+      { ...text, reportId: ids.third },
+    );
+    const { body } = await json(url, "alice", locale);
+    expect(body.direction).toBe("worsening");
+    expect(body).not.toHaveProperty("conflicting");
+    expect(body.conflictDirection).toBeNull();
+    expect(body.suggestion).toContain(precaution);
+    expect(body.conflictSuggestion).toContain(precaution);
+    expect(body.conflictSuggestion).toContain(earlier);
+    expect(body.suggestion).not.toContain(supplement);
+    expect(body.conflictSuggestion).not.toContain(supplement);
+  },
+);
+
+const disputedLowCases = ["two dates", "clean March", "unassessed March", "four dates"] as const;
+const disputedLowOrders = disputedVitaminDLocales.flatMap((copy) =>
+  disputedLowCases.flatMap((scenario) =>
+    [false, true].map((textFirst) => ({ ...copy, scenario, textFirst })),
+  ),
+);
+
+test.each(disputedLowOrders)(
+  "$scenario in $locale keeps the low vitamin D precaution, text first $textFirst",
+  async ({ locale, earlier, precaution, supplement, scenario, textFirst }) => {
+    const markerKey = "vitamin_d";
+    const marker = { markerKey, unit: "ng/mL", calibratedLow: 30, calibratedHigh: 100 };
+    const text = {
+      markerKey,
+      value: null,
+      valueText: "Normal",
+      unit: null,
+      status: "optimal" as const,
+    };
+    const fourDates = scenario === "four dates";
+    store.reports[1]!.collectedAt = "2025-02-10";
+    if (fourDates) {
+      store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: "2025-03-10" });
+      store.rows.push(
+        { ...marker, reportId: ids.first, value: 40, status: "optimal" },
+        { ...text, reportId: ids.first, valueText: "High", status: "risk" },
+      );
+    }
+    store.rows.push({
+      ...marker,
+      reportId: fourDates ? ids.second : ids.first,
+      value: 20,
+      status: "watch",
+    });
+    const reportId = fourDates ? ids.third : ids.second;
+    const low = { ...marker, reportId, value: 10, status: "risk" } as const;
+    const normal = { ...text, reportId };
+    store.rows.push(...(textFirst ? [normal, low] : [low, normal]));
+    if (scenario !== "two dates") {
+      const id = fourDates ? "0b4c2a51-5555-4e0f-9a51-6f2b8c1d0e05" : ids.third;
+      const collectedAt = fourDates ? "2025-04-10" : "2025-03-10";
+      store.reports.push({ id, profileId: ids.profile, collectedAt });
+      store.rows.push(
+        scenario === "unassessed March"
+          ? { ...text, reportId: id, valueText: "Indeterminate", status: null }
+          : { ...text, reportId: id },
+      );
+    }
+
+    const url = `/trends/${markerKey}?profileId=${ids.profile}`;
+    const { status, body } = await json(url, "alice", locale);
+    const values = fourDates ? [40, 20] : [20];
+    if (!textFirst) values.push(10);
+    expect(status).toBe(200);
+    expect(body.points).toMatchObject(values.map((value) => ({ value })));
+    const caution = `${precaution} ${doctorLine[locale]}`;
+    expect(body.suggestion).toBe(caution);
+    expect(body.conflictSuggestion).toContain(caution);
+    expect(body.conflictSuggestion).not.toContain(supplement);
+    if (scenario !== "two dates") expect(body.conflictSuggestion).toContain(earlier);
+  },
+);
+
+test("a newer clean text result still replaces the optimal suggestion", async () => {
+  const markerKey = "vitamin_d";
+  const marker = { markerKey, unit: "ng/mL", calibratedLow: 30, calibratedHigh: 100 };
+  const text = {
+    markerKey,
+    value: null,
+    valueText: "Normal",
+    unit: null,
+    status: "optimal" as const,
+  };
+  const url = `/trends/${markerKey}?profileId=${ids.profile}`;
+  store.rows.push({ ...marker, reportId: ids.first, value: 40, status: "optimal" });
+  expect((await json(url)).body.suggestion).toContain("Keep your current habits");
+  store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: "2025-09-10" });
+  store.rows.push(
+    { ...text, reportId: ids.second },
+    { ...marker, reportId: ids.second, value: 10, status: "risk" },
+    { ...text, reportId: ids.third },
+  );
+  const { body } = await json(url);
+  expect(body.latestStatus).toBe("optimal");
+  expect(body.suggestion).toBeNull();
+  expect(body.conflictSuggestion).toContain("The earlier readings do not agree.");
+  expect(body.conflictSuggestion).toContain(doctorLine.en);
+});
+
+test("an existing numeric conflict marker keeps its array and both kinds of evidence", async () => {
+  const marker = { markerKey: "heart_rate", reportId: ids.second, unit: "bpm" };
+  store.rows.push(
+    { ...marker, value: 72, status: "optimal" },
+    { ...marker, value: 150, status: "risk" },
+  );
+  const url = `/trends?profileId=${ids.profile}`;
+  const before = (await json(url)).body.conflictMarkers as { points: unknown[] }[];
+  store.rows.push({ ...marker, value: null, valueText: "Borderline", status: "watch" });
+  const { body } = await json(url);
+  expect(body).not.toHaveProperty("textConflictMarkers");
+  expect(body.conflictMarkers).toMatchObject([
+    {
+      points: before[0]!.points,
+      textConflicts: [
+        {
+          date: "2025-07-10",
+          readings: [{ value: 72 }, { value: 150 }],
+          textReadings: [{ valueText: "Borderline", status: "watch" }],
+        },
+      ],
+    },
+  ]);
 });
 
 test("Trends adds a single-day conflict without changing the legacy markers", async () => {

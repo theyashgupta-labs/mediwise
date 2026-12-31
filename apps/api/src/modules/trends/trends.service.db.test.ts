@@ -600,3 +600,54 @@ test("Trends returns watch evidence for the attention dates", async () => {
   );
   expect(previous.attentionConflicts).toEqual([{ markerKey, previous: evidence }]);
 });
+
+test.each([false, true])(
+  "stored text alternatives keep both labs, reversed %s",
+  async (reverse) => {
+    const owner = randomUUID();
+    const { profileId, reportIds } = await insertDenseHistory(owner, dense.slice(0, 1));
+    const reportId = reportIds[0]!;
+    const negative = {
+      reportId,
+      valueText: "Negative",
+      status: "optimal",
+      labName: "Lab A",
+    } as const;
+    const positive = {
+      reportId,
+      valueText: "Positive",
+      status: "risk",
+      labName: "Lab B",
+    } as const;
+    const evidence = reverse ? [positive, negative] : [negative, positive];
+    const files = evidence.map(({ labName }, pageIndex) => ({
+      id: randomUUID(),
+      reportId,
+      labName,
+      pageIndex,
+      storagePath: `${owner}/${reportId}/${pageIndex}.pdf`,
+      mime: "application/pdf",
+      size: 1000,
+    }));
+    await db.insert(reportFiles).values(files);
+    await db.insert(reportMarkers).values(
+      evidence.map(({ valueText, status }, index) => ({
+        reportId,
+        reportFileId: files[index]!.id,
+        markerKey: "hbsag",
+        rawName: "HBsAg",
+        valueText,
+        status,
+      })),
+    );
+
+    await expect(getTrend(owner, profileId, "hbsag")).rejects.toMatchObject({ status: 404 });
+    const detail = await getTrend(owner, profileId, "hbsag", "en", true);
+    expect(detail.points).toEqual([]);
+    expect(detail.textConflicts).toEqual([
+      { date: dense[0]!.collectedAt, readings: [], textReadings: evidence },
+    ]);
+    const list = await listTrends(owner, profileId);
+    expect(list.textConflictMarkers).toEqual([detail]);
+  },
+);

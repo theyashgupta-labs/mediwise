@@ -447,3 +447,60 @@ test.each(["valid", "invalid"])(
     expect(await db.$count(jobs, eq(jobs.userId, userId))).toBe(1);
   },
 );
+
+test("a text conflict appearing during a paid draft keeps its prompt and hash", async () => {
+  const userId = account();
+  const { profileId, first, last, read, write } = await visits(userId);
+  const marker = { rawName: "HBsAg", markerKey: "hbsag" };
+  await db.insert(reportMarkers).values({ ...marker, reportId: first, value: 2 });
+  const base = await success(read());
+  const hash = await currentYearReviewIntroHash(userId, profileId);
+  expect(hash).toEqual(expect.any(String));
+
+  const draft = create.getMockImplementation()!;
+  create.mockImplementationOnce(async () => {
+    await db.insert(reportMarkers).values([
+      { ...marker, reportId: last, valueText: "Negative", status: "optimal" },
+      { ...marker, reportId: last, valueText: "Positive", status: "risk" },
+    ]);
+    return draft();
+  });
+
+  const result = await success(write());
+  expect(result).toEqual({
+    ...(base as object),
+    conflicts: [
+      {
+        markerKey: "hbsag",
+        name: "Hepatitis B surface antigen",
+        days: [
+          {
+            date: "2025-03-10",
+            readings: [],
+            textReadings: [
+              { reportId: last, valueText: "Negative", status: "optimal", labName: "Moon Labs" },
+              { reportId: last, valueText: "Positive", status: "risk", labName: "Moon Labs" },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  expect(create.mock.calls[0]?.[0].messages[0].content[0].text).toBe(
+    [
+      "Review window: 2025-01-10 to 2025-03-10. Reports: 2. Labs: 1.",
+      "Score: 80 at the start, 86 at the end.",
+      "",
+      "Review key list. Cite only these keys.",
+      "Markers that moved or got worse (key | name | first value | last value | change):",
+      "Markers that kept risk status (key | name | earlier value | last value | change):",
+      "Markers measured once, with no trend (key | name | value):",
+      "hbsag | Hepatitis B surface antigen | 2 (no status)",
+    ].join("\n"),
+  );
+  expect(await currentYearReviewIntroHash(userId, profileId)).toBe(hash);
+  expect(await findIntro(profileId)).toEqual({ hash, sentences: paid });
+  expect(await success(read())).toEqual(result);
+  expect(await success(write())).toEqual(result);
+  expect(create).toHaveBeenCalledOnce();
+});

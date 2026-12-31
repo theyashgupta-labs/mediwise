@@ -21,6 +21,7 @@ export type TrendSuggestionInput = {
   direction: TrendDirection;
   optimalLow: number | null;
   optimalHigh: number | null;
+  disputedValue?: boolean;
 };
 
 type Rule =
@@ -118,22 +119,24 @@ function suggestionFor(
 export function trendSuggestion(input: TrendSuggestionInput, locale: TextLocale = "en"): string {
   const entry = catalogWithStudiesByKey.get(input.markerKey);
   const rule = pickRule(input, entry);
+  if (rule === "supplement" && input.disputedValue)
+    return `${supplementPrecaution[locale]} ${doctorLine[locale]}`;
   return suggestionFor(input, locale, rule, entry);
 }
+
+const disagreementCopy = {
+  earlier: { en: "The earlier readings do not agree.", hi: "पहले की रीडिंग अलग हैं।" },
+  current: { en: "Readings from this day do not agree.", hi: "इस दिन की रीडिंग अलग हैं।" },
+  later: { en: "The latest readings do not agree.", hi: "सबसे नई रीडिंग अलग हैं।" },
+};
 
 export function trendConflictSuggestion(
   input: TrendSuggestionInput,
   locale: TextLocale,
-  latest: boolean,
+  latest: boolean | "later",
 ) {
-  const disagreement =
-    locale === "hi"
-      ? latest
-        ? "इस दिन की रीडिंग अलग हैं।"
-        : "पहले की रीडिंग अलग हैं।"
-      : latest
-        ? "Readings from this day do not agree."
-        : "The earlier readings do not agree.";
+  const day = latest === "later" ? latest : latest ? "current" : "earlier";
+  const disagreement = disagreementCopy[day][locale];
   const followUp =
     locale === "hi"
       ? "अपने डॉक्टर से पूछें कि कौन सी रीडिंग मानें और दोबारा टेस्ट कब कराएँ।"
@@ -141,7 +144,7 @@ export function trendConflictSuggestion(
   const conflict = `${disagreement} ${followUp}`;
   const entry = catalogWithStudiesByKey.get(input.markerKey);
   const rule = pickRule(input, entry);
-  if (rule === "supplement" && latest) {
+  if (rule === "supplement" && (latest || input.disputedValue)) {
     return `${conflict} ${supplementPrecaution[locale]} ${doctorLine[locale]}`;
   }
   const followUpRule = rule === "closer" ? "retest" : rule === "keep" ? "measureCheckup" : rule;

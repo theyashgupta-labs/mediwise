@@ -2,6 +2,7 @@ import {
   categories,
   categoryLabel,
   dayConflict,
+  dayTextConflict,
   daysBetween,
   derived,
   fitsSeries,
@@ -460,20 +461,67 @@ export async function listSeries(userId: string, profileId: string) {
 
 type Series = ReturnType<typeof toSeries>;
 
-function withSuggestion(series: Series, locale: TextLocale) {
+type TextHistory = {
+  latest: string;
+  latestNumeric?: string;
+  conflicts: NonNullable<ReturnType<typeof watchConflict>>[];
+};
+
+function textHistory(days?: Map<string, StoredRow[]>) {
+  const histories = new Map<string, TextHistory>();
+  if (!days) return histories;
+  for (const [key, day] of days) {
+    const markerKey = day[0]?.markerKey;
+    const hasNumber = day.some(({ value }) => Number.isFinite(value));
+    const hasText = day.some(({ value, valueText }) => value === null && valueText?.trim());
+    if (!markerKey || (!hasNumber && !hasText)) continue;
+    const date = key.slice(markerKey.length + 1);
+    const history: TextHistory = histories.get(markerKey) ?? { latest: date, conflicts: [] };
+    if (date > history.latest) history.latest = date;
+    if (hasNumber && (!history.latestNumeric || date > history.latestNumeric))
+      history.latestNumeric = date;
+    if (day.length > 1 && hasText) {
+      const conflict = watchConflict(days, markerKey, date);
+      if (conflict?.textReadings) history.conflicts.push(conflict);
+    }
+    histories.set(markerKey, history);
+  }
+  return histories;
+}
+
+function withSuggestion(series: Series, locale: TextLocale, history?: TextHistory) {
   const last = series.points.at(-1);
+  const lastDate = last && visitDate(last);
+  const prior = series.points.at(-2);
+  const priorDate = prior && visitDate(prior);
+  const textConflicts = history?.conflicts.length
+    ? history.conflicts.toSorted((a, b) => a.date.localeCompare(b.date))
+    : undefined;
+  const latest = textConflicts?.some(({ date }) => date === history?.latest);
+  const latestNumeric = history?.latestNumeric;
+  const disputedValue =
+    textConflicts?.some(({ date }) => date === lastDate || date === latestNumeric) ?? false;
+  const earlier =
+    (!latest && disputedValue) || textConflicts?.some(({ date }) => date === priorDate);
+  const disputed = latest || earlier;
+  const conflicting = latest || series.conflicting;
+  const direction = disputed && series.direction === "improving" ? "stable" : series.direction;
   const input = last && {
     markerKey: series.markerKey,
     value: last.value,
     status: series.latestStatus,
-    direction: series.direction,
+    direction,
     optimalLow: series.calibratedRange?.low ?? null,
     optimalHigh: series.calibratedRange?.high ?? null,
+    disputedValue,
   };
-  const suggestion = input ? trendSuggestion(input, locale) : null;
+  const reassuring = disputed && input?.status === "optimal" && direction !== "worsening";
+  const suggestion = input && !reassuring ? trendSuggestion(input, locale) : null;
+  const conflictDate =
+    latest && history && lastDate && history.latest > lastDate ? "later" : conflicting === true;
   const conflictSuggestion =
-    input && (series.conflicting || series.conflictDirection === null)
-      ? trendConflictSuggestion(input, locale, series.conflicting === true)
+    input && (conflicting || earlier || series.conflictDirection === null)
+      ? trendConflictSuggestion(input, locale, conflictDate)
       : undefined;
   const points = series.points.map((point) => {
     if (!point.flagged) return point;
@@ -484,7 +532,11 @@ function withSuggestion(series: Series, locale: TextLocale) {
   const visible = {
     ...series,
     points,
+    direction,
     suggestion,
+    ...(latest && { conflicting: true as const }),
+    ...(earlier && { conflictDirection: null }),
+    ...(textConflicts && { textConflicts }),
     ...(conflictSuggestion && { conflictSuggestion }),
   };
   delete visible.textPoints;
@@ -495,8 +547,21 @@ export function watchConflict(days: Map<string, StoredRow[]>, markerKey: string,
   const day = days.get(`${markerKey}:${date}`);
   const entry = catalog.get(markerKey)?.entry;
   if (!day || !entry) return undefined;
-  const readings = conflictReadings(dayConflict(entry, day));
-  return readings.length > 0 ? { date, readings } : undefined;
+  const mixed = dayTextConflict(day);
+  const numeric = mixed.flatMap(({ row, value, status }) =>
+    value === null ? [] : [{ row, value, status }],
+  );
+  const seen = new Set<string>();
+  const textReadings = mixed.flatMap(({ row: { reportId, labName }, valueText, status }) => {
+    if (valueText === null) return [];
+    const key = JSON.stringify([reportId, valueText, status, labKey(labName)]);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ reportId, valueText, status, labName }];
+  });
+  const readings = conflictReadings([...dayConflict(entry, day), ...numeric]);
+  if (readings.length || textReadings.length)
+    return { date, readings, ...(textReadings.length > 0 && { textReadings }) };
 }
 
 /** Home attention can include a single at-risk result even when no trend exists. */
@@ -505,22 +570,45 @@ export async function listTrends(userId: string, profileId: string, locale: Text
     loadSeries(userId, profileId, "studies"),
     listAttention(userId, profileId, false),
   ]);
-  const series = all.filter((item) => item.points.length >= 2);
-  const conflicts = all.filter((item) => item.conflicting);
-  const conflictMarkers = conflicts.filter((item) => item.points.length < 2);
-  const watch = attention.flatMap((item) => (item.kind === "marker" ? [item] : []));
-  const attentionConflicts = readings
-    ? watch.flatMap(({ markerKey, date, previous }) => {
-        const current = watchConflict(readings, markerKey, date);
-        const earlier = previous && watchConflict(readings, markerKey, previous.date);
-        if (!current && !earlier) return [];
-        return [{ markerKey, ...(current && { current }), ...(earlier && { previous: earlier }) }];
-      })
-    : [];
+  const histories = textHistory(readings);
+  const presented = all.flatMap((item) => {
+    const history = histories.get(item.markerKey);
+    if (item.points.length < 2 && !item.conflicting && !history?.conflicts.length) return [];
+    return [{ item: withSuggestion(item, locale, history), numericConflict: item.conflicting }];
+  });
+  const series = presented.flatMap(({ item }) => (item.points.length >= 2 ? [item] : []));
+  const conflicts = presented.flatMap(({ item }) => (item.conflicting ? [item] : []));
+  const conflictMarkers = presented.flatMap(({ item, numericConflict }) =>
+    item.points.length < 2 && numericConflict ? [item] : [],
+  );
+  const textConflictMarkers = presented.flatMap(({ item, numericConflict }) =>
+    item.points.length < 2 && !numericConflict ? [item] : [],
+  );
+  const watch = attention.flatMap((item) => {
+    if (item.kind !== "marker") return [];
+    const { markerKey, date, previous } = item;
+    const current = readings && watchConflict(readings, markerKey, date);
+    const earlier = readings && previous && watchConflict(readings, markerKey, previous.date);
+    const disputed = current?.textReadings || earlier?.textReadings;
+    const direction = disputed && item.direction === "improving" ? "stable" : item.direction;
+    return [
+      {
+        item: { ...item, direction },
+        conflict: (current || earlier) && {
+          markerKey,
+          ...(current && { current }),
+          ...(earlier && { previous: earlier }),
+        },
+      },
+    ];
+  });
+  const attentionConflicts = watch.flatMap(({ conflict }) => (conflict ? [conflict] : []));
   const attentionConflictKeys = attentionConflicts.map(({ markerKey }) => markerKey);
   const present = new Set(series.map((item) => item.category));
   const extra = new Set(
-    conflictMarkers.map((item) => item.category).filter((key) => !present.has(key)),
+    [...conflictMarkers, ...textConflictMarkers]
+      .map((item) => item.category)
+      .filter((key) => !present.has(key)),
   );
   const labels = (keys: Set<string>) =>
     categories
@@ -530,17 +618,16 @@ export async function listTrends(userId: string, profileId: string, locale: Text
     reportCount: reports.length,
     ...reportChecks(reports),
     categories: labels(present),
-    markers: series.map((item) => withSuggestion(item, locale)),
+    markers: series,
     ...(extra.size > 0 && { conflictCategories: labels(extra) }),
-    ...(conflictMarkers.length > 0 && {
-      conflictMarkers: conflictMarkers.map((item) => withSuggestion(item, locale)),
-    }),
+    ...(conflictMarkers.length > 0 && { conflictMarkers }),
+    ...(textConflictMarkers.length > 0 && { textConflictMarkers }),
     ...(conflicts.length > 0 && {
       latestConflictKeys: conflicts.map(({ markerKey }) => markerKey),
     }),
     ...(attentionConflictKeys.length > 0 && { attentionConflictKeys }),
     ...(attentionConflicts.length > 0 && { attentionConflicts }),
-    attention: watch,
+    attention: watch.map(({ item }) => item),
   };
 }
 
@@ -549,6 +636,7 @@ export async function getTrend(
   profileId: string,
   markerKey: string,
   locale: TextLocale = "en",
+  includeTextConflicts = false,
 ) {
   const known = catalog.get(markerKey);
   const notFound = new AppError(404, "This profile has no value for this marker");
@@ -561,17 +649,20 @@ export async function getTrend(
   ]);
   const dates = new Map(ordered.map((report) => [report.id, visitDate(report)]));
   const replaced: ReplacedRows = new Map();
+  const readings = readingsByDay(dates, rows);
   const series = toSeries(
     known.entry,
     ordered,
     pickStudyRows(rows, replaced),
     new Set(pairs),
-    readingsByDay(dates, rows),
+    readings,
     replaced,
     studyReadingsByDay(dates, rows),
   );
-  if (series.points.length === 0) throw notFound;
-  return withSuggestion(series, locale);
+  const history = textHistory(readings).get(markerKey);
+  if (series.points.length === 0 && !(includeTextConflicts && history?.conflicts.length))
+    throw notFound;
+  return withSuggestion(series, locale, history);
 }
 
 /** Look back separately per marker so narrow panels cannot obscure older values and exclude same-day visits. */

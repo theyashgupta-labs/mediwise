@@ -32,9 +32,10 @@ const store = vi.hoisted(() => {
   type Row = {
     reportId: string;
     markerKey: string;
-    value: number;
-    unit: string;
-    status: "optimal" | "watch" | "risk";
+    value: number | null;
+    valueText?: string;
+    unit: string | null;
+    status: "optimal" | "watch" | "risk" | null;
   };
   const reports: Report[] = [];
   const jobs: { userId?: string; outputTokens: number }[] = [];
@@ -1078,6 +1079,61 @@ test.each([0, 1])(
     const retry = await writeIntro(user);
     expect(retry).toMatchObject({ status: 200, body: { intro: expect.any(Array) } });
     expect(store.intros.get(profileId)).toMatchObject({ hash, sentences: null });
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([false, true])(
+  "case D hides the stored intro during a text conflict, pending %s",
+  async (pending) => {
+    const user = `text-conflict-intro-${pending}`;
+    store.account.owner = user;
+    const markerKey = "hbsag";
+    const marker = { markerKey, unit: null };
+    store.rows.push({ ...marker, reportId: "r1", value: 2, status: null });
+    const hash = await currentYearReviewIntroHash(user, profileId);
+    expect(hash).toEqual(expect.any(String));
+    if (pending) store.failedSaves = 1;
+    const baseline = await writeIntro(user);
+    const reportIds = ["r1", "r2", "r3"];
+    const cached = { hash, sentences: baseline.body.intro, owner: user, reportIds };
+    expect(baseline.status).toBe(200);
+    expect(baseline.body.intro).toEqual(goodIntro.map(({ text }) => text));
+    expect(store.intros.get(profileId)).toEqual(pending ? undefined : cached);
+
+    store.rows.push(
+      { ...marker, reportId: "r3", value: null, valueText: "Negative", status: "optimal" },
+      { ...marker, reportId: "r3", value: null, valueText: "Positive", status: "risk" },
+    );
+    const { status, body } = await getReview(user);
+    expect(status).toBe(200);
+    const { conflicts, ...legacy } = body;
+    expect(legacy).toEqual({ ...baseline.body, intro: null });
+    expect(legacy.measuredOnce).toContainEqual(
+      expect.objectContaining({ markerKey, value: 2, status: "unknown", date: "2024-03-09" }),
+    );
+    expect(conflicts).toMatchObject([
+      {
+        markerKey,
+        days: [
+          {
+            date: "2025-03-29",
+            readings: [],
+            textReadings: [
+              { reportId: "r3", valueText: "Negative", status: "optimal", labName: null },
+              { reportId: "r3", valueText: "Positive", status: "risk", labName: null },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(await currentYearReviewIntroHash(user, profileId)).toBe(hash);
+    expect(await writeIntro(user)).toEqual({ status, body });
+    expect(store.intros.get(profileId)).toEqual(cached);
+
+    store.rows.pop();
+    expect(await getReview(user)).toEqual(baseline);
+    expect(await writeIntro(user)).toEqual(baseline);
     expect(store.create).toHaveBeenCalledOnce();
   },
 );

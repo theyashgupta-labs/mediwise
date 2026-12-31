@@ -100,6 +100,26 @@ export function dayConflict<Row extends Pick<VisitMarker, "value" | "status" | "
   );
 }
 
+export function dayTextConflict<Row extends Pick<VisitMarker, "value" | "valueText" | "status">>(
+  day: Row[],
+) {
+  type Assessed = {
+    row: Row;
+    status: FindingSeverity;
+    value: number | null;
+    valueText: string | null;
+  };
+  const assessed = day.flatMap<Assessed>((row) => {
+    const { status, value, valueText } = row;
+    if (status !== "optimal" && status !== "watch" && status !== "risk") return [];
+    if (value === null) return valueText?.trim() ? [{ row, status, value, valueText }] : [];
+    return Number.isFinite(value) ? [{ row, status, value, valueText: null }] : [];
+  });
+  return assessed.filter(({ status, value }) =>
+    assessed.some((other) => status !== other.status && (value === null || other.value === null)),
+  );
+}
+
 type Point = {
   baseline?: Point;
   flagged: boolean;
