@@ -697,7 +697,14 @@ test.each([204, 500])(
 
 test("uncertain deletion hides old rows on the mounted reports list", async () => {
   const id = "sample";
-  const item = { id, title: "Sample panel", status: "done", fileNames: [] };
+  const item = {
+    id,
+    title: "Sample panel",
+    status: "done",
+    fileNames: [],
+    createdAt: "2026-08-04T12:00:00Z",
+    collectedAt: null,
+  };
   let deleting = false;
   let release = () => {};
   const held = new Promise<void>((resolve) => {
