@@ -13,7 +13,7 @@ type RetestListProps = {
 };
 
 export function RetestList({ retests, today, onAddToCalendar }: RetestListProps) {
-  const text = dashboardMessages(useT()).retest;
+  const { retest: text, disputedReadings } = dashboardMessages(useT());
   return (
     <ul className="divide-y">
       {retests.map((retest) => {
@@ -31,6 +31,9 @@ export function RetestList({ retests, today, onAddToCalendar }: RetestListProps)
               </span>
               {retest.why && (
                 <span className="block text-sm text-muted-foreground">{retest.why}</span>
+              )}
+              {retest.disputed && (
+                <span className="block text-sm text-muted-foreground">{disputedReadings}</span>
               )}
             </span>
             <Button

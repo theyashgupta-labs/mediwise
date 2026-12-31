@@ -12,7 +12,7 @@ type SuggestionRowProps = {
 };
 
 export function SuggestionRow({ suggestion, badge }: SuggestionRowProps) {
-  const text = dashboardMessages(useT()).suggestion;
+  const { suggestion: text, disputedReadings } = dashboardMessages(useT());
   return (
     <li data-testid={`suggestion-${suggestion.kind}`} className="space-y-2 px-4 py-3">
       <div className="flex items-start justify-between gap-2">
@@ -21,6 +21,9 @@ export function SuggestionRow({ suggestion, badge }: SuggestionRowProps) {
       </div>
       <p className="text-sm text-muted-foreground">{suggestion.why}</p>
       <p className="text-sm">{suggestion.next}</p>
+      {suggestion.disputed && suggestion.kind !== "supplement_ask" && (
+        <p className="text-sm text-muted-foreground">{disputedReadings}</p>
+      )}
       {suggestion.markers.length > 0 ? (
         <MarkerChipList label={text.markers} markers={suggestion.markers} />
       ) : (

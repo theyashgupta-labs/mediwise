@@ -13,12 +13,14 @@ export function mergeRetests(
   suggestions: Suggestion[],
   today: Date,
 ): RetestRow[] {
-  const proposed = suggestions.flatMap(({ kind, markers, dueOn, date, why }): RetestRow[] => {
-    const marker = markers[0];
-    return kind === "retest" && marker && dueOn
-      ? [{ markerKey: marker.markerKey, name: marker.name, dueOn, measuredOn: date, why }]
-      : [];
-  });
+  const proposed = suggestions.flatMap(
+    ({ kind, markers, dueOn, date, why, disputed }): RetestRow[] => {
+      const marker = markers[0];
+      if (kind !== "retest" || !marker || !dueOn) return [];
+      const { markerKey, name } = marker;
+      return [{ markerKey, name, dueOn, measuredOn: date, why, ...(disputed && { disputed }) }];
+    },
+  );
   const keys = new Set(proposed.map(({ markerKey }) => markerKey));
   const kept = scheduled.filter(
     ({ markerKey, measuredOn }) => !keys.has(markerKey) && !isMeasuredRecently(measuredOn, today),

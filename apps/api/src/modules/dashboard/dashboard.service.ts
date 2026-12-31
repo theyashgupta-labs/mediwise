@@ -211,8 +211,15 @@ async function buildOverview(
   const flagged = new Map(
     attention.flatMap((item) => (item.kind === "marker" ? [[item.markerKey, item] as const] : [])),
   );
+  const disputed = new Set<string>();
+  for (const { markerKey, unit, reportId, previous } of flagged.values()) {
+    const date = conflicts.dates.get(reportId);
+    if (date && conflicts.add(markerKey, unit, date)) disputed.add(markerKey);
+    if (previous) conflicts.add(markerKey, unit, previous.date);
+  }
   const suggestions = buildSuggestions(visits, alerts, locale).map((suggestion) => ({
     ...suggestion,
+    ...(suggestion.markerKeys.some((key) => disputed.has(key)) && { disputed: true }),
     markers: suggestion.markerKeys.flatMap((key) => {
       const item = flagged.get(key);
       if (!item) return [];
@@ -220,11 +227,6 @@ async function buildOverview(
       return [{ markerKey, name, value, unit, reportId }];
     }),
   }));
-  for (const { markerKey, unit, reportId, previous } of flagged.values()) {
-    const date = conflicts.dates.get(reportId);
-    if (date) conflicts.add(markerKey, unit, date);
-    if (previous) conflicts.add(markerKey, unit, previous.date);
-  }
   const clearedPatterns = new Set<string>();
   const trends = buildPatternTrends(visits, (key, readings) => {
     if (hideClearances) return;
@@ -263,7 +265,14 @@ async function buildOverview(
       const { key, change, matched } = trend;
       const { name, description, severity = trend.severity } = patternText(trend, locale);
       const visibleChange = hideClearances && change === "improving" ? null : change;
-      return { key, severity, change: visibleChange, matched, name, description };
+      const hasDispute =
+        change !== "cleared" &&
+        matched.some(({ markerKey, unit, reportId }) => {
+          const date = conflicts.dates.get(reportId);
+          return !!date && conflicts.has(markerKey, unit === "ratio" ? undefined : unit, date);
+        });
+      const pattern = { key, severity, change: visibleChange, matched, name, description };
+      return { ...pattern, ...(hasDispute && { disputed: true }) };
     });
   const markers = [...conflicts.markers.values()];
   return {
