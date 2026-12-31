@@ -259,6 +259,139 @@ test("the delete dialog shows the conflict when a read is still active", async (
   expect(await screen.findByText(title)).toBeTruthy();
 });
 
+test("an uncertain deletion shows the reports link during and after a failed refresh", async () => {
+  const t = messages.en;
+  const path = `/reports/${report.id}`;
+  const key = ["reports", report.id];
+  const failure = () => new Response(JSON.stringify({ title: "Request failed" }), { status: 500 });
+  let deleting = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests = familyNetwork({
+    [`GET ${path}`]: () =>
+      deleting ? held.then(failure) : new Response(JSON.stringify(report), { status: 200 }),
+    [`DELETE ${path}`]: () => {
+      deleting = true;
+      return failure();
+    },
+  });
+  await renderApp(path);
+  await screen.findByRole("heading", { name: report.header.title });
+  await userEvent.click(await screen.findByRole("button", { name: t.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.report.delete }));
+  await userEvent.click(await screen.findByRole("button", { name: t.report.deleteDialog.confirm }));
+
+  try {
+    const error = await screen.findByRole("heading", { name: t.report.deleteUncertain });
+    const next = within(error.closest("section")!).getByRole("link", { name: t.shell.nav.reports });
+    expect(next.getAttribute("href")).toBe("/reports");
+    expect(screen.queryByText(report.header.title)).toBeNull();
+    expect(queryClient.getQueryState(key)).toMatchObject({
+      fetchStatus: "fetching",
+      data: undefined,
+    });
+  } finally {
+    release();
+  }
+
+  await waitFor(() => expect(queryClient.getQueryState(key)?.error).toMatchObject({ status: 500 }));
+  expect(screen.getByRole("heading", { name: t.report.deleteUncertain })).toBeTruthy();
+  expect(screen.queryByTestId("report-done")).toBeNull();
+  expect(requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
+});
+
+test("an uncertain deletion shows the reports link after a successful refresh", async () => {
+  const t = messages.en;
+  const path = `/reports/${report.id}`;
+  const key = ["reports", report.id];
+  let deleting = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  familyNetwork({
+    [`GET ${path}`]: async () => {
+      if (deleting) await held;
+      return new Response(JSON.stringify(report), { status: 200 });
+    },
+    [`DELETE ${path}`]: () => {
+      deleting = true;
+      return problem(500);
+    },
+  });
+  await renderApp(path);
+  await userEvent.click(await screen.findByRole("button", { name: t.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.report.delete }));
+  try {
+    await userEvent.click(
+      await screen.findByRole("button", { name: t.report.deleteDialog.confirm }),
+    );
+    await screen.findByRole("heading", { name: t.report.deleteUncertain });
+    expect(queryClient.getQueryData(key)).toBeUndefined();
+  } finally {
+    await act(async () => release());
+  }
+  await waitFor(() => expect(queryClient.getQueryData(key)).toEqual(report));
+  const error = screen.getByRole("heading", { name: t.report.deleteUncertain });
+  const next = within(error.closest("section")!).getByRole("link", { name: t.shell.nav.reports });
+  expect(next.getAttribute("href")).toBe("/reports");
+});
+
+test("confirmed deletion goes back to reports without showing a missing report", async () => {
+  const t = messages.en;
+  const path = `/reports/${report.id}`;
+  const key = ["reports", report.id];
+  let deleted = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  familyNetwork({
+    [`GET ${path}`]: () =>
+      deleted
+        ? new Response(JSON.stringify({ title: "Report missing" }), { status: 404 })
+        : new Response(JSON.stringify(report), { status: 200 }),
+    [`DELETE ${path}`]: () => {
+      deleted = true;
+      return held.then(() => new Response(null, { status: 204 }));
+    },
+  });
+  await renderApp(path);
+  await userEvent.click(await screen.findByRole("button", { name: t.shell.moreActions }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: t.report.delete }));
+  const flashes: Element[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && node.matches('[data-testid="route-message"]')) {
+          flashes.push(node);
+        }
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  try {
+    await userEvent.click(
+      await screen.findByRole("button", { name: t.report.deleteDialog.confirm }),
+    );
+    await waitFor(() => expect(deleted).toBe(true));
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: key, exact: true });
+    });
+    expect(queryClient.getQueryState(key)?.error).toMatchObject({ status: 404 });
+    expect(screen.queryByTestId("route-message")).toBeNull();
+    release();
+    await screen.findByRole("heading", { name: t.reports.list.title });
+    expect(flashes).toHaveLength(0);
+    expect(screen.queryByTestId("route-message")).toBeNull();
+  } finally {
+    release();
+    observer.disconnect();
+  }
+});
+
 test("the delete dialog shows the saved chat notice when the assistant is on", async () => {
   network(meOn);
   await renderApp(`/reports/${report.id}`);
