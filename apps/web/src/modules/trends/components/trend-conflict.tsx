@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import type { ComponentType } from "react";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
 import { formatShortPlainDate } from "@/common/utils/date";
@@ -51,6 +52,45 @@ export function TrendConflict({ readings, date, primaryReportId, earlier }: Tren
         </Link>
       ))}
     </span>
+  );
+}
+
+type ConflictListProps<T extends object> = {
+  markers?: {
+    markerKey: string;
+    name: string;
+    days: { date: string; readings: Readings }[];
+    comparison?: T;
+  }[];
+  profileId: string;
+  comparisonComponent: ComponentType<T>;
+};
+
+export function TrendConflictList<T extends object>({
+  markers,
+  profileId,
+  comparisonComponent: Comparison,
+}: ConflictListProps<T>) {
+  if (!markers?.length) return null;
+  return (
+    <ul data-card className="divide-y rounded-xl border bg-card">
+      {markers.map(({ markerKey, name, days, comparison }) => (
+        <li key={markerKey} className="space-y-2 px-4 py-3 break-inside-avoid">
+          <Link
+            to="/trends/$markerKey"
+            params={{ markerKey }}
+            search={{ profileId }}
+            className="font-medium underline-offset-4 hover:underline"
+          >
+            {name}
+          </Link>
+          {days.map(({ date, readings }) => (
+            <TrendConflict key={date} date={formatShortPlainDate(date)} readings={readings} />
+          ))}
+          {comparison && <Comparison {...comparison} />}
+        </li>
+      ))}
+    </ul>
   );
 }
 

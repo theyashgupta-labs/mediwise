@@ -1,10 +1,13 @@
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
+import { Hono } from "hono";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
 import { profiles, reportFiles, reports, studies, studyMeasurements } from "../../db/schema.js";
+import type { AuthEnv } from "../../middleware/auth.js";
+import { meRoutes } from "../me/index.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
 import { listSeries } from "../trends/index.js";
 import { findIntro, saveIntro } from "./year-review.repo.js";
@@ -58,7 +61,7 @@ test("five failed year review intros pause new calls for only that user for an h
 
   for (let i = 0; i < 5; i++) await read();
   expect(create).toHaveBeenCalledTimes(5);
-  expect((await read()).intro[0]).toBe("This review covers 12 reports from 3 labs.");
+  expect((await read()).intro?.[0]).toBe("This review covers 12 reports from 3 labs.");
   expect(create).toHaveBeenCalledTimes(5);
   await other();
   expect(create).toHaveBeenCalledTimes(6);
@@ -110,7 +113,7 @@ test("a late intro cannot restore text after an input report is deleted", async 
   expect(await findIntro(profileId)).toBeNull();
 });
 
-test("a same-day ECG conflict keeps the base year review response and intro hash", async () => {
+test("an ECG conflict hides the cached review intro and preserves the export", async () => {
   const userId = randomUUID();
   const { profileId, reportIds } = await insertDenseHistory(
     userId,
@@ -140,7 +143,23 @@ test("a same-day ECG conflict keeps the base year review response and intro hash
   const hash = await currentYearReviewIntroHash(userId, profileId);
   expect(hash).not.toBeNull();
   const sentences = ["Two visits included ECGs."];
+  const app = new Hono<AuthEnv>()
+    .use(async (c, next) => {
+      c.set("userId", userId);
+      await next();
+    })
+    .route("/me", meRoutes);
+  async function exportedProfiles() {
+    const result = await app.request("/me/export");
+    expect(result.status).toBe(200);
+    const body = (await result.json()) as { profiles: unknown[] };
+    return body.profiles;
+  }
+  const uncachedExport = await exportedProfiles();
+  expect(uncachedExport).toMatchObject([{ id: profileId, yearReviewIntro: null }]);
   await saveIntro(profileId, { hash: hash!, sentences }, userId, reportIds);
+  const beforeExport = await exportedProfiles();
+  expect(beforeExport).toMatchObject([{ id: profileId, yearReviewIntro: { hash, sentences } }]);
   const baseSeries = await listSeries(userId, profileId);
   const before = await getYearReview(userId, profileId);
   expect(before.intro).toEqual(sentences);
@@ -156,7 +175,25 @@ test("a same-day ECG conflict keeps the base year review response and intro hash
     .insert(studyMeasurements)
     .values({ ...marker, studyId: scans[1]!.id, value: 150, status: "risk" });
   expect(await listSeries(userId, profileId)).toEqual(baseSeries);
-  expect(await getYearReview(userId, profileId)).toEqual(before);
+  const { conflicts, ...legacy } = await getYearReview(userId, profileId);
+  expect(legacy).toEqual({ ...before, intro: null });
+  expect(conflicts).toMatchObject([
+    {
+      markerKey: "heart_rate",
+      days: [
+        {
+          readings: expect.arrayContaining([
+            expect.objectContaining({ reportId: reportIds[0], value: 72, status: "optimal" }),
+            expect.objectContaining({ reportId: reportIds[0], value: 150, status: "risk" }),
+          ]),
+        },
+      ],
+    },
+  ]);
+  expect(await exportedProfiles()).toEqual(beforeExport);
   expect(await currentYearReviewIntroHash(userId, profileId)).toBe(hash);
   expect(await findIntro(profileId)).toEqual({ hash, sentences });
+  await db.update(profiles).set({ yearReviewIntro: null }).where(eq(profiles.id, profileId));
+  expect(await exportedProfiles()).toEqual(uncachedExport);
+  expect((await getYearReview(userId, profileId)).intro).toBeNull();
 });

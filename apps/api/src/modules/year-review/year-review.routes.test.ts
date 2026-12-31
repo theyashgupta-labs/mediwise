@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { setImmediate } from "node:timers/promises";
 import { format } from "node:util";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { handleError } from "../../common/problem.js";
 import type { AuthEnv } from "../../middleware/auth.js";
@@ -16,7 +16,7 @@ import {
   runPaidCall,
   userCostCentsLastDay,
 } from "../spend/index.js";
-import { yearReviewRoutes } from "./year-review.routes.js";
+import { currentYearReviewIntroHash, yearReviewRoutes } from "./index.js";
 
 const profileId = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
 
@@ -177,6 +177,7 @@ type Review = {
   stillAtRisk: { markerKey: string; from: Reading; to: Reading }[];
   measuredOnce: ({ markerKey: string } & Reading)[];
   intro: string[] | null;
+  conflicts?: unknown;
 };
 
 const app = new Hono<AuthEnv>()
@@ -881,3 +882,202 @@ test("over the monthly Claude cap the intro is the engine text, with no Claude c
   expect(await getReview()).toMatchObject({ status: 200, body: { intro: paid } });
   expect(store.create).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  { first: 160, firstStatus: "risk", last: 90, lastStatus: "optimal", direction: "improved" },
+  { first: 90, firstStatus: "optimal", last: 160, lastStatus: "risk", direction: "worsened" },
+])(
+  "a same-day upload of $first before $last adds evidence to the old response",
+  async ({ first, firstStatus, last, lastStatus, direction }) => {
+    const unit = "mg/dL";
+    const glucose = "glucose_fasting";
+    const key = "ldl_cholesterol";
+    const lastReport = store.reports[3]!;
+    const earlier = { ...lastReport, id: "r4" };
+    store.reports.splice(3, 0, earlier);
+    store.rows.length = 0;
+    marker("r1", glucose, 105, "watch", unit);
+    marker(lastReport.id, glucose, last, lastStatus, unit);
+    marker(lastReport.id, key, 190, "risk", unit);
+    const base = await getReview();
+    const hash = await currentYearReviewIntroHash("alice", profileId);
+    expect(base.status).toBe(200);
+    expect(base.body).toMatchObject({
+      intro: null,
+      moved: [{ markerKey: glucose, direction }],
+      measuredOnce: [{ markerKey: key, status: "risk" }],
+    });
+    expect(base.body).not.toHaveProperty("conflicts");
+
+    marker(earlier.id, glucose, first, firstStatus, unit);
+    const { status, body } = await getReview();
+    expect(status).toBe(200);
+    const { conflicts, ...legacy } = body;
+    expect(legacy).toEqual(base.body);
+    expect(conflicts).toMatchObject([
+      {
+        markerKey: glucose,
+        days: [
+          {
+            date: lastReport.collectedAt,
+            readings: expect.arrayContaining([
+              { reportId: earlier.id, value: first, status: firstStatus, unit, labName: null },
+              { reportId: lastReport.id, value: last, status: lastStatus, unit, labName: null },
+            ]),
+          },
+        ],
+      },
+    ]);
+    expect(await writeIntro()).toEqual({ status, body });
+    expect(store.intros.has(profileId)).toBe(false);
+
+    const sentences = ["LDL cholesterol has risk status."];
+    expect(await currentYearReviewIntroHash("alice", profileId)).toBe(hash);
+    expect(hash).toEqual(expect.any(String));
+    store.intros.set(profileId, { hash: hash!, sentences, owner: "alice", reportIds: [] });
+    expect(await getReview()).toEqual({ status, body });
+    expect(await writeIntro()).toEqual({ status, body });
+    expect(store.intros.get(profileId)?.sentences).toEqual(sentences);
+    expect(store.create).not.toHaveBeenCalled();
+  },
+);
+
+test("a conflicting write keeps the cached intro when an older paid intro is pending", async () => {
+  const user = "conflict-cached-intro";
+  store.account.owner = user;
+  const lastReport = store.reports[3]!;
+  const score = lastReport.score;
+  const sentences = [goodIntro[1]!.text];
+  store.create.mockResolvedValue(intro([goodIntro[1]!]));
+  store.failedSaves = 1;
+  expect(await writeIntro(user)).toMatchObject({ status: 200, body: { intro: sentences } });
+  expect(store.intros.has(profileId)).toBe(false);
+
+  lastReport.score = score + 1;
+  expect(await writeIntro(user)).toMatchObject({ status: 200, body: { intro: sentences } });
+  const cached = store.intros.get(profileId);
+  expect(cached?.hash).toBe(await currentYearReviewIntroHash(user, profileId));
+  marker("r1", "ldl_cholesterol", 90, "optimal", "mg/dL");
+  expect(await currentYearReviewIntroHash(user, profileId)).toBe(cached?.hash);
+  store.create.mockClear();
+
+  const [, result] = await Promise.all([
+    runPaidCall(user, async () => {
+      await setImmediate();
+      store.rows.pop();
+      lastReport.score = score;
+    }),
+    writeIntro(user),
+  ]);
+
+  expect(result).toMatchObject({
+    status: 200,
+    body: { conflicts: [{ markerKey: "ldl_cholesterol" }], intro: null },
+  });
+  expect(store.intros.get(profileId)).toEqual(cached);
+  expect(store.create).not.toHaveBeenCalled();
+});
+
+test("a failed reload after a rejected draft stops the retry and leaves the intro open", async ({
+  onTestFinished,
+}) => {
+  const reload = vi.spyOn(store.trendsRepo, "listDoneReports");
+  onTestFinished(() => {
+    reload.mockRestore();
+  });
+  store.create.mockImplementationOnce(async () => {
+    reload.mockRejectedValueOnce(new Error("Read failed"));
+    return intro([{ text: "Bad; sentence.", citedKeys: [] }]);
+  });
+
+  expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: engineText } });
+  expect(store.create).toHaveBeenCalledOnce();
+  expect(store.intros.has(profileId)).toBe(false);
+
+  const sentences = goodIntro.map(({ text }) => text);
+  expect(await writeIntro()).toMatchObject({ status: 200, body: { intro: sentences } });
+  expect(store.create).toHaveBeenCalledTimes(2);
+  expect(store.intros.get(profileId)?.sentences).toEqual(sentences);
+});
+
+test("a conflicting review saves a pending intro before it expires", async ({ onTestFinished }) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const user = "conflict-pending-intro";
+  store.account.owner = user;
+  store.reports.splice(0, store.reports.length, store.reports[1]!, store.reports[3]!);
+  const reports = store.reports.map(({ id }) => id);
+  const hash = await currentYearReviewIntroHash(user, profileId);
+  expect(hash).toEqual(expect.any(String));
+  const sentences = [goodIntro[1]!.text];
+  store.create.mockResolvedValue(intro([goodIntro[1]!]));
+  store.failedSaves = 1;
+
+  expect(await writeIntro(user)).toMatchObject({ status: 200, body: { intro: sentences } });
+  expect(store.intros.has(profileId)).toBe(false);
+
+  marker("r1", "ldl_cholesterol", 90, "optimal", "mg/dL");
+  expect(await currentYearReviewIntroHash(user, profileId)).toBe(hash);
+  expect(await writeIntro(user)).toMatchObject({
+    status: 200,
+    body: { conflicts: [{ markerKey: "ldl_cholesterol" }], intro: null },
+  });
+  expect(store.intros.get(profileId)).toMatchObject({ hash, sentences, reportIds: reports });
+  expect(store.create).toHaveBeenCalledOnce();
+
+  vi.advanceTimersByTime(3_600_000);
+  store.rows.pop();
+  expect(await writeIntro(user)).toMatchObject({ status: 200, body: { intro: sentences } });
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test.each([0, 1])(
+  "a rejected draft interrupted by a transient ECG conflict is cached with %i save failures",
+  async (failedSaves) => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const user = `transient-conflict-${failedSaves}`;
+    store.account.owner = user;
+    store.rows.length = 0;
+    marker("r1", "heart_rate", 72, "optimal", "bpm");
+    marker("r3", "heart_rate", 105, "watch", "bpm");
+    const base = await getReview(user);
+    const hash = await currentYearReviewIntroHash(user, profileId);
+    expect(base.status).toBe(200);
+    expect(hash).toEqual(expect.any(String));
+    const rejected = intro([{ text: "Bad; sentence.", citedKeys: [] }]);
+    store.failedSaves = failedSaves;
+    store.create.mockResolvedValue(rejected).mockImplementationOnce(async () => {
+      marker("r1", "heart_rate", 150, "risk", "bpm");
+      return rejected;
+    });
+
+    expect(await writeIntro(user)).toMatchObject({
+      status: 200,
+      body: { conflicts: [{ markerKey: "heart_rate" }], intro: null },
+    });
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(await currentYearReviewIntroHash(user, profileId)).toBe(hash);
+    if (failedSaves) expect(store.intros.has(profileId)).toBe(false);
+    expect(await writeIntro(user)).toMatchObject({
+      status: 200,
+      body: { conflicts: [{ markerKey: "heart_rate" }], intro: null },
+    });
+    expect(store.intros.get(profileId)).toMatchObject({ hash, sentences: null });
+    expect(store.create).toHaveBeenCalledOnce();
+
+    vi.advanceTimersByTime(3_600_000);
+    store.rows.pop();
+    const { body: restored } = await getReview(user);
+    expect({ ...restored, intro: null }).toEqual(base.body);
+    expect(await currentYearReviewIntroHash(user, profileId)).toBe(hash);
+    const retry = await writeIntro(user);
+    expect(retry).toMatchObject({ status: 200, body: { intro: expect.any(Array) } });
+    expect(store.intros.get(profileId)).toMatchObject({ hash, sentences: null });
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CalendarRange, ChevronRight } from "lucide-react";
 import { useT } from "@/common/hooks/use-locale";
+import { trendsMessages } from "@/config/messages/trends";
 import { yearReviewMessages } from "@/config/messages/year-review";
 import { formatReviewDate, movedCount } from "../config/year-review";
 import type { YearReview } from "../types";
@@ -11,11 +12,13 @@ type YearReviewRowProps = {
 };
 
 export function YearReviewRow({ review, profileId }: YearReviewRowProps) {
-  const t = yearReviewMessages(useT());
+  const catalog = useT();
+  const t = yearReviewMessages(catalog);
   const moved = movedCount(review);
   const facts = [
     t.period(formatReviewDate(review.from), formatReviewDate(review.to)),
     moved > 0 && t.card.moved(moved),
+    review.conflicts?.length && trendsMessages(catalog).conflict,
     review.stillAtRisk.length > 0 && t.card.stillAtRisk(review.stillAtRisk.length),
   ].filter(Boolean);
   return (

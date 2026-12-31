@@ -419,7 +419,9 @@ function toSeries(
   };
 }
 
-async function loadSeries(userId: string, profileId: string, includeConflicts: boolean) {
+type SeriesMode = boolean | "studies";
+
+export async function loadSeries(userId: string, profileId: string, includeConflicts: SeriesMode) {
   await getOwnedProfile(userId, profileId);
   const [ordered, rows, pairs] = await Promise.all([
     repo.listDoneReports(userId, profileId),
@@ -427,7 +429,7 @@ async function loadSeries(userId: string, profileId: string, includeConflicts: b
     listLinkedPairs(profileId),
   ]);
   const replaced: ReplacedRows = new Map();
-  const picked = includeConflicts ? pickStudyRows(rows, replaced) : pickRows(rows);
+  const picked = includeConflicts === "studies" ? pickStudyRows(rows, replaced) : pickRows(rows);
   const linked = new Set(pairs);
   const readings = includeConflicts
     ? readingsByDay(new Map(ordered.map((report) => [report.id, visitDate(report)])), rows)
@@ -478,7 +480,7 @@ function withSuggestion(series: Series, locale: TextLocale) {
   return visible;
 }
 
-function watchConflict(days: Map<string, StoredRow[]>, markerKey: string, date: string) {
+export function watchConflict(days: Map<string, StoredRow[]>, markerKey: string, date: string) {
   const day = days.get(`${markerKey}:${date}`);
   const entry = catalog.get(markerKey)?.entry;
   if (!day || !entry) return undefined;
@@ -489,7 +491,7 @@ function watchConflict(days: Map<string, StoredRow[]>, markerKey: string, date: 
 /** Home attention can include a single at-risk result even when no trend exists. */
 export async function listTrends(userId: string, profileId: string, locale: TextLocale = "en") {
   const [{ reports, series: all, readings }, attention] = await Promise.all([
-    loadSeries(userId, profileId, true),
+    loadSeries(userId, profileId, "studies"),
     listAttention(userId, profileId, false),
   ]);
   const series = all.filter((item) => item.points.length >= 2);

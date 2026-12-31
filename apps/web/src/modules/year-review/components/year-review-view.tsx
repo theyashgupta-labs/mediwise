@@ -10,7 +10,8 @@ import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
-import { formatReviewDate, movedCount } from "../config/year-review";
+import { TrendConflictList } from "@/modules/trends";
+import { formatReviewDate, movedCount, reviewPresentation } from "../config/year-review";
 import type { MarkerInfo, Reading, YearReview } from "../types";
 
 type YearReviewViewProps = {
@@ -153,7 +154,14 @@ export function YearReviewView({
 }: YearReviewViewProps) {
   const catalog = useT();
   const t = yearReviewMessages(catalog);
-  const { score, moved, stillAtRisk, measuredOnce } = review;
+  const trends = trendsMessages(catalog);
+  const { score, stillAtRisk, measuredOnce } = review;
+  const { moved, conflictList, intro, showRisk } = reviewPresentation(
+    review,
+    profileId,
+    t.risk.annual,
+    trends.conflict,
+  );
   const onceDates = new Set(measuredOnce.map(({ date }) => date));
   const onceDate = onceDates.size === 1 ? measuredOnce[0]?.date : undefined;
   const scoreText = (
@@ -164,11 +172,9 @@ export function YearReviewView({
   return (
     <div className="space-y-10 print:space-y-6">
       <div className="space-y-6">
-        {review.unchecked && (
-          <p>{uncheckedMessage(trendsMessages(catalog).watch, review.uncheckedCause)}</p>
-        )}
-        {review.intro ? (
-          <p className="max-w-measure text-lg text-pretty">{review.intro.join(" ")}</p>
+        {review.unchecked && <p>{uncheckedMessage(trends.watch, review.uncheckedCause)}</p>}
+        {intro !== undefined ? (
+          <p className="max-w-measure text-lg text-pretty">{intro}</p>
         ) : (
           <div className="space-y-2 print:hidden">
             <Button variant="outline" size="sm" disabled={writingIntro} onClick={onWriteIntro}>
@@ -191,7 +197,7 @@ export function YearReviewView({
           />
           <StatTile
             label={t.stats.moved}
-            value={movedCount(review).toLocaleString(getIntlTag())}
+            value={movedCount(review, moved).toLocaleString(getIntlTag())}
             className="px-3 py-2"
           />
         </dl>
@@ -203,7 +209,9 @@ export function YearReviewView({
         </Section>
       )}
 
-      {(!review.unchecked || stillAtRisk.length > 0) && (
+      <TrendConflictList {...conflictList} comparisonComponent={Comparison} />
+
+      {showRisk && (
         <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>
           {stillAtRisk.length > 0 ? (
             <ChangeList items={stillAtRisk} profileId={profileId} status={false} />

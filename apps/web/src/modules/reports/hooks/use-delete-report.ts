@@ -10,8 +10,15 @@ import { AccountChangedError } from "@/common/utils/account-generation";
 import { discardQueries, errorStatus } from "@/config/query-client";
 import { discardReportDerivedQueries } from "@/modules/episodes";
 import { deleteReport, type getReports } from "../api";
+import type { ReportDetail } from "../types";
 
 const offlineRefusals = new WeakSet<Error>();
+
+function isUncertainReportDeletion(error: Error) {
+  if (offlineRefusals.has(error) || error instanceof AccountChangedError) return false;
+  const status = errorStatus(error);
+  return status === undefined || status === 408 || status >= 500;
+}
 
 const reportLists: QueryFilters = {
   queryKey: ["reports", "list"],
@@ -27,6 +34,19 @@ const reportLists: QueryFilters = {
 export function useDeleteReport() {
   const queryClient = useQueryClient();
 
+  function discardReportDetails(id: string, profileId: string, uncertain: boolean) {
+    discardQueries(queryClient, {
+      queryKey: ["reports"],
+      predicate: ({ queryKey }) => {
+        if (queryKey.length !== 2) return false;
+        if (queryKey[1] === id) return uncertain;
+        const owner = queryClient.getQueryData<ReportDetail>(queryKey)?.profileId;
+        return typeof owner !== "string" || !owner.trim() || owner === profileId;
+      },
+    });
+    queryClient.removeQueries({ queryKey: ["reports", "shared"], type: "inactive" });
+  }
+
   function discardDerivedData(profileId: string, uncertainDeletion = false) {
     discardQueries(queryClient, { queryKey: ["trends"] });
     discardQueries(queryClient, { queryKey: ["markers"] });
@@ -35,7 +55,7 @@ export function useDeleteReport() {
     discardQueries(queryClient, { queryKey: ["dashboard", "family"], exact: true });
   }
 
-  return useMutation({
+  const remove = useMutation({
     mutationFn: ({ id }: { id: string; profileId: string }) => {
       if (navigator.onLine === false) {
         const error = new Error(getT().common.requestFailed);
@@ -45,16 +65,22 @@ export function useDeleteReport() {
       return deleteReport(id);
     },
     networkMode: "always",
-    meta: { keepCacheOnDeletionRefusal: true },
-    onError: (error, { profileId }) => {
-      if (offlineRefusals.has(error) || error instanceof AccountChangedError) return;
-      const status = errorStatus(error);
-      if (status === undefined || status === 408 || status >= 500) {
+    meta: { keepCacheOnDeletionRefusal: true, skipDashboardRefetch: true },
+    onError: (error, { id, profileId }) => {
+      if (isUncertainReportDeletion(error)) {
+        discardReportDetails(id, profileId, true);
+        discardQueries(queryClient, { queryKey: ["reports", "list", profileId] });
         discardDerivedData(profileId, true);
+        clearCrumbLabels();
       }
     },
     onSuccess: async (_data, { id, profileId }) => {
       queryClient.removeQueries({ queryKey: ["reports", id], exact: true });
+      discardReportDetails(id, profileId, false);
+      discardQueries(queryClient, {
+        queryKey: ["reports", "list", profileId, "siblings"],
+        exact: true,
+      });
       discardDerivedData(profileId);
       clearCrumbLabels();
       await queryClient.cancelQueries(reportLists);
@@ -80,4 +106,5 @@ export function useDeleteReport() {
       ]);
     },
   });
+  return { ...remove, uncertain: remove.error ? isUncertainReportDeletion(remove.error) : false };
 }
