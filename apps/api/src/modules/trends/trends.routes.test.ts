@@ -573,6 +573,64 @@ test("study measurements and vitals trend in their own categories", async () => 
   expect(status).toBe(200);
 });
 
+test.each([
+  ["stable", "an optimal baseline and an unchecked result", 14, "optimal", 9, null],
+  ["stable", "an unchecked baseline and an optimal result", 14, null, 9, "optimal"],
+  ["stable", "two unchecked results", 14, null, 9, null],
+  ["worsening", "a higher unchecked result", 9, "optimal", 14, null],
+  ["improving", "two assessed results moving toward optimal", 18, "risk", 9, "optimal"],
+] as const)(
+  "a liver length trend reports %s with %s",
+  async (direction, _, from, before, to, after) => {
+    const marker = { markerKey: "liver_length", unit: "cm", source: "study" as const };
+    store.rows.push(
+      { ...marker, reportId: ids.first, value: from, status: before },
+      { ...marker, reportId: ids.second, value: to, status: after },
+    );
+
+    const detail = await json(`/trends/liver_length?profileId=${ids.profile}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({
+      direction,
+      points: [
+        { value: from, status: before ?? "unknown" },
+        { value: to, status: after ?? "unknown" },
+      ],
+    });
+    if (after === null) {
+      expect(detail.body.suggestion).toBe(
+        "Measure Liver length again at your next blood test. " +
+          "Ask your doctor before you act on this.",
+      );
+    }
+    const list = await json(`/trends?profileId=${ids.profile}`);
+    expect(list.body.markers).toContainEqual(detail.body);
+  },
+);
+
+test("an unchecked LDL result keeps its improving direction", async () => {
+  const latest = store.rows.find(
+    ({ markerKey, reportId }) => markerKey === "ldl_cholesterol" && reportId === ids.second,
+  )!;
+  latest.status = null;
+
+  const { body } = await json(`/trends/ldl_cholesterol?profileId=${ids.profile}`);
+  expect(body).toMatchObject({ direction: "improving", latestStatus: "unknown" });
+});
+
+test("a watch study result after an unchecked baseline suggests a retest", async () => {
+  const marker = { markerKey: "liver_length", unit: "cm", source: "study" as const };
+  store.rows.push(
+    { ...marker, reportId: ids.first, value: 19, status: null },
+    { ...marker, reportId: ids.second, value: 17, status: "watch", calibratedHigh: 16 },
+  );
+
+  const { body } = await json(`/trends/liver_length?profileId=${ids.profile}`);
+  expect(body.suggestion).toBe(
+    "Retest Liver length in 8 to 12 weeks. Ask your doctor before you act on this.",
+  );
+});
+
 test("the 12-report fixture gives one glucose point per day, with the same-day value kept for the tooltip", async () => {
   store.reports.splice(0, store.reports.length);
   store.rows.splice(0, store.rows.length);

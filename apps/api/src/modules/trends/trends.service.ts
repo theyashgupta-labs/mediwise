@@ -308,7 +308,12 @@ function toSeries(
         ...groups.slice(previous.index + 1, last.index).flat(),
       ].map(({ row }) => row),
     });
-    if (move === "improving" && (isFlaggedOptimal(previous.row) || isFlaggedOptimal(last.row))) {
+    if (
+      move === "improving" &&
+      [previous.row, last.row].some(
+        (row) => (entry.category === "studies" && row.status === null) || isFlaggedOptimal(row),
+      )
+    ) {
       return "stable" as const;
     }
     return move;
