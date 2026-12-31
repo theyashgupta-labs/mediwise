@@ -56,6 +56,7 @@ import {
 } from "../../db/fragments.js";
 import {
   creditsLedger,
+  episodes,
   findings,
   followUps,
   type ReportTranslations,
@@ -501,6 +502,7 @@ export async function findReportSections(id: string) {
     .select({
       markers: db.$count(reportMarkers, eq(reportMarkers.reportId, id)),
       studies: db.$count(studies, eq(studies.reportId, id)),
+      hasCollectionDate: isNotNull(reports.collectedAt),
       hasNarrative: isNotNull(reports.narrative),
       hasScore: isNotNull(reports.score),
     })
@@ -672,6 +674,14 @@ function coveredHash(payload: SQLWrapper = jobs.payload) {
   return sql`encode(sha256(convert_to(${reportId} || ${reportFiles.sha256}, 'UTF8')), 'hex')`;
 }
 
+async function refreshEpisodeStart(tx: Tx, episodeId: string | null) {
+  if (!episodeId) return;
+  await tx
+    .update(episodes)
+    .set({ startedOn: remainingEpisodeStart })
+    .where(eq(episodes.id, episodeId));
+}
+
 /** Atomic replacement prevents duplicate rows on retry while preserving user titles. */
 export async function saveReportResult(
   id: string,
@@ -795,6 +805,7 @@ export async function saveReportResult(
         translations: null,
       })
       .where(eq(reports.id, id));
+    await refreshEpisodeStart(tx, locked.episodeId);
     if (!birth) return true;
     await tx
       .update(profiles)

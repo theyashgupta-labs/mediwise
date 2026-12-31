@@ -1365,6 +1365,7 @@ async function readReportFiles(
     if (
       (previous.markers > 0 && markers.length === 0) ||
       (previous.studies > 0 && studyRows.length === 0) ||
+      (previous.hasCollectionDate && collectedAt === null) ||
       (previous.hasScore && !scored) ||
       (previous.hasNarrative && !scored?.narrative)
     ) {

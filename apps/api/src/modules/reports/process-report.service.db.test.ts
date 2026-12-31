@@ -6,9 +6,10 @@ import { afterAll, expect, inject, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { pdfTrimFailureMessage } from "../../common/problem-copy.js";
 import { db } from "../../db/client.js";
-import { storageDeadline } from "../../db/fragments.js";
+import { storageDeadline, visitDate } from "../../db/fragments.js";
 import {
   deletionLog,
+  episodes,
   jobs,
   profiles,
   reportFiles,
@@ -25,7 +26,7 @@ import * as storage from "../../lib/storage.js";
 import * as classification from "../classification/index.js";
 import { reportUsage } from "../extraction/index.js";
 import { queueStorageDeletion } from "../storage-deletions/index.js";
-import { failReport, processReport } from "./process-report.service.js";
+import { failReport, processReport, readFailureMessage } from "./process-report.service.js";
 import {
   findReportById,
   findReportSections,
@@ -73,12 +74,12 @@ async function queuedReport(sourceKind: "pdf" | "photos") {
     ancestry: "unknown",
   });
   await db.insert(reports).values({ id: reportId, profileId, sourceKind });
-  return { userId, reportId, userIdHash, paths };
+  return { userId, profileId, reportId, userIdHash, paths };
 }
 
 /** A classified film reaches the result save without a network request or lab extraction. */
 async function film() {
-  const { userId, reportId, userIdHash, paths } = await queuedReport("photos");
+  const { userId, profileId, reportId, userIdHash, paths } = await queuedReport("photos");
   const image = await sharp({
     create: { width: 20, height: 20, channels: 3, background: "white" },
   })
@@ -105,7 +106,7 @@ async function film() {
   onTestFinished(() => {
     download.mockRestore();
   });
-  return { userId, reportId, image, markDeleted, read, paths };
+  return { userId, profileId, reportId, image, markDeleted, read, paths };
 }
 
 const deletedMessage =
@@ -418,6 +419,7 @@ test.each(["empty study", "lab and study without markers", "missing studies", "f
     expect(await findReportSections(reportId)).toEqual({
       markers: 1,
       studies: hadStudy ? 1 : 0,
+      hasCollectionDate: false,
       hasNarrative: hadNarrative,
       hasScore: score !== null,
     });
@@ -481,3 +483,87 @@ test.each(["empty study", "lab and study without markers", "missing studies", "f
     ]);
   },
 );
+
+const collectionDate = "2025-05-01";
+const uploadDate = "2025-06-01";
+
+test.each([
+  {
+    rule: "a reread that loses its collection date preserves the saved result and episode start",
+    previousDate: collectionDate,
+    extractedDate: undefined,
+    rejected: true,
+  },
+  {
+    rule: "control: a reread accepts a different collection date",
+    previousDate: collectionDate,
+    extractedDate: "2025-05-05",
+    rejected: false,
+  },
+  {
+    rule: "control: a reread of a report that never had a date uses the upload date",
+    previousDate: null,
+    extractedDate: undefined,
+    rejected: false,
+  },
+])("$rule", async ({ previousDate, extractedDate, rejected }) => {
+  const { userId, profileId, reportId, read } = await film();
+  const cipher = await cipherFor(userId);
+  const episodeId = randomUUID();
+  await db.insert(episodes).values({
+    id: episodeId,
+    profileId,
+    name: cipher.encrypt("May tests"),
+    startedOn: previousDate ?? uploadDate,
+  });
+  await db
+    .update(reportFiles)
+    .set({ pageClasses: ["lab_panel"] })
+    .where(eq(reportFiles.reportId, reportId));
+  await db
+    .update(reports)
+    .set({
+      episodeId,
+      status: "done",
+      collectedAt: previousDate,
+      createdAt: new Date(`${uploadDate}T12:00:00Z`),
+      score: 80,
+    })
+    .where(eq(reports.id, reportId));
+  const original = await db
+    .insert(reportMarkers)
+    .values({ reportId, rawName: "Haemoglobin", value: 13, unit: "g/dL" })
+    .returning();
+  const extraction = await import("../extraction/index.js");
+  const extract = vi.spyOn(extraction, "extractReport").mockResolvedValue({
+    collectedAt: extractedDate,
+    patient: { ageYears: 37 },
+    markers: [{ rawName: "Haemoglobin", value: 13.5, unit: "g/dL", pageIndex: 0 }],
+  });
+  onTestFinished(() => extract.mockRestore());
+
+  const reread = processReport(reportId, reportUsage());
+  if (rejected) {
+    await expect(reread).rejects.toMatchObject({ status: 422, message: readFailureMessage });
+    expect(await read()).toMatchObject({ collectedAt: previousDate, score: 80 });
+    const markers = await db
+      .select()
+      .from(reportMarkers)
+      .where(eq(reportMarkers.reportId, reportId));
+    expect(markers).toEqual(original);
+    const [episode] = await db.select().from(episodes).where(eq(episodes.id, episodeId));
+    expect(episode?.startedOn).toBe(previousDate);
+  } else {
+    await expect(reread).resolves.toBe(true);
+    expect(await read()).toMatchObject({
+      status: "done",
+      collectedAt: extractedDate ?? null,
+      score: expect.any(Number),
+    });
+    const [visit] = await db
+      .select({ date: visitDate })
+      .from(reports)
+      .where(eq(reports.id, reportId));
+    expect(visit?.date).toBe(extractedDate ?? uploadDate);
+  }
+});
