@@ -3494,6 +3494,83 @@ describe("later conflicts with a renal cyst settlement", () => {
     }
   });
 
+  test.each([
+    {
+      bodyRegion: "Abdomen",
+      impression: "Liver normal. Right renal\ncortical cyst 45 mm.",
+      findings: null,
+      timing: "selected",
+    },
+    {
+      bodyRegion: "KUB",
+      impression: "Right renal\ncyst 45 mm. Bladder normal.",
+      findings: null,
+      timing: "selected",
+    },
+    {
+      bodyRegion: "Abdomen",
+      impression: "Cortical cyst 45 mm.",
+      findings: "Liver normal. Right kidney: 45 mm cortical cyst.",
+      timing: "selected",
+    },
+    {
+      bodyRegion: "Abdomen and pelvis",
+      impression: "Left ovarian cyst 45 mm. Right renal\ncyst 45 mm.",
+      findings: null,
+      timing: "selected",
+    },
+    {
+      bodyRegion: "Abdomen",
+      impression: "Liver normal. Right renal\ncortical cyst 45 mm.",
+      findings: null,
+      timing: "later",
+    },
+    {
+      bodyRegion: "KUB",
+      impression: "Right renal\ncyst 45 mm. Bladder normal.",
+      findings: null,
+      timing: "later",
+    },
+    {
+      bodyRegion: "Abdomen",
+      impression: "Cortical cyst 45 mm.",
+      findings: "Liver normal. Right kidney: 45 mm cortical cyst.",
+      timing: "later",
+    },
+    {
+      bodyRegion: "Abdomen and pelvis",
+      impression: "Left ovarian cyst 45 mm. Right renal\ncyst 45 mm.",
+      findings: null,
+      timing: "later",
+    },
+  ])(
+    "a renal cyst alert stays open with a $timing conflict after $impression",
+    ({ bodyRegion, impression, findings, timing }) => {
+      const current = original(impression, { bodyRegion, findings });
+      const normalScan = { bodyRegion, impression: "Normal study." };
+      const mass = mixedFindings("right");
+      const clearId = timing === "selected" ? "conflict" : "normal3";
+      const clear = followUp(clearId, "2026-01-03", normalScan);
+      const withConflict =
+        timing === "selected"
+          ? [followUp("conflict", clear.date, { ...normalScan, findings: mass })]
+          : [clear, followUp("conflict", "2026-01-04", { bodyRegion, findings: mass })];
+      expect(settleFinding(finding, current, [clear])?.state).toBe("settled");
+      expect(settleFinding(finding, current, withConflict)).toBeUndefined();
+    },
+  );
+
+  test("a liver cyst with normal kidneys settles despite a later renal finding", () => {
+    const bodyRegion = "Abdomen";
+    const current = original("Hepatic cyst 45 mm.", { bodyRegion, findings: "Kidneys normal." });
+    const clear = followUp("normal3", "2026-01-03", { bodyRegion, impression: "Normal study." });
+    const laterConflict = followUp("conflict", "2026-01-04", {
+      bodyRegion,
+      findings: mixedFindings("right"),
+    });
+    expect(settleFinding(finding, current, [clear, laterConflict])?.state).toBe("settled");
+  });
+
   test.each(directions)("a newer $side renal conflict keeps it open", ({ side, opposite }) => {
     const current = original(`${side} renal cyst 45 mm.`);
     const other = followUp("opposite", conflict.date, { findings: mixedFindings(opposite) });
