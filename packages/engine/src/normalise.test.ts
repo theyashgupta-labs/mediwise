@@ -15,7 +15,28 @@ import {
   urgentLimit,
   urgentLimits,
 } from "./index.js";
-import { labRangeUnitChanged, normaliseUnit, normaliseValues, toCanonical } from "./normalise.js";
+import {
+  isUncheckedPrintedReading,
+  labRangeUnitChanged,
+  normaliseUnit,
+  normaliseValues,
+  toCanonical,
+} from "./normalise.js";
+
+test.each([
+  ["hemoglobin", "gm%", true],
+  ["esr", "mm/1st hr", true],
+  ["wbc_count", "/cu.mm", false],
+  ["glucose_fasting", "mg/dL", false],
+] as const)("recognizes whether %s has unchecked printed readings", (markerKey, unit, expected) => {
+  const row = { markerKey, unit, value: 14, status: null };
+  expect(isUncheckedPrintedReading(row)).toBe(expected);
+  expect(isUncheckedPrintedReading({ ...row, status: "unknown" })).toBe(expected);
+  expect(isUncheckedPrintedReading({ ...row, value: null })).toBe(false);
+  expect(isUncheckedPrintedReading({ ...row, status: "risk" })).toBe(false);
+  expect(isUncheckedPrintedReading({ ...row, calibratedLow: 13 })).toBe(false);
+  expect(isUncheckedPrintedReading({ ...row, calibratedHigh: 17 })).toBe(false);
+});
 
 const glucose = findMarker("glucose fasting")!;
 const ratio = findMarker("tg hdl ratio")!;

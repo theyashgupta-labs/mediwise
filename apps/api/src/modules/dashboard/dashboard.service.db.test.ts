@@ -1,4 +1,4 @@
-import { daysBetween } from "@mediwise/engine";
+import { daysBetween, isUncheckedPrintedReading } from "@mediwise/engine";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { db } from "../../db/client.js";
@@ -167,6 +167,39 @@ test("marker history puts flagged rows first and skips unbounded null statuses",
   expect(history.at(-1)?.status).toBe("risk");
   expect((await getDashboard(userId, profileId)).attention).toMatchObject([
     { markerKey: "glucose_fasting", group: "risk" },
+  ]);
+});
+
+test("marker history includes unchecked hemoglobin only on request", async () => {
+  const userId = randomUUID();
+  const marker = {
+    ...dense[0]!.markers[0]!,
+    markerKey: "hemoglobin",
+    rawName: "Hemoglobin",
+    value: 14,
+    valueText: null,
+    unit: "gm%",
+    labRangeLow: 13,
+    labRangeHigh: 17,
+    status: null,
+    calibratedLow: null,
+    calibratedHigh: null,
+    derived: false,
+  };
+  const { profileId, reportIds } = await insertDenseHistory(userId, [
+    { ...dense[0]!, markers: [marker] },
+  ]);
+  expect(await listMarkerHistory(userId, profileId)).toEqual([]);
+  expect(await listMarkerHistory(userId, profileId, [], isUncheckedPrintedReading)).toMatchObject([
+    {
+      reportId: reportIds[0],
+      markerKey: "hemoglobin",
+      value: 14,
+      unit: "gm%",
+      status: null,
+      calibratedLow: null,
+      calibratedHigh: null,
+    },
   ]);
 });
 

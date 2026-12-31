@@ -5,6 +5,7 @@ import {
   buildPatternTrends,
   buildSuggestions,
   catalogWithStudiesByKey,
+  isUncheckedPrintedReading,
   markerText,
   mergeEcg,
   otherEcgReadings,
@@ -37,6 +38,7 @@ const newSinceLimit = 3;
 
 type AssessedMarker = Awaited<ReturnType<typeof repo.listAssessedMarkers>>[number];
 type LatestByMarker = Awaited<ReturnType<typeof repo.listLatestAssessedByMarker>>[number];
+type AttentionGaps = NonNullable<Parameters<typeof buildAttention>[2]>;
 
 type Ranked = Pick<
   AssessedMarker,
@@ -183,8 +185,8 @@ export async function loadAttentionInput(userId: string, profileId: string, with
   return { visits: toVisits(rows), alerts };
 }
 
-function nameAttention(visits: AttentionVisit[], alerts: AttentionAlert[]) {
-  return buildAttention(visits, alerts).map((item) =>
+function nameAttention(visits: AttentionVisit[], alerts: AttentionAlert[], gaps?: AttentionGaps) {
+  return buildAttention(visits, alerts, gaps).map((item) =>
     item.kind === "alert"
       ? { ...item, markerKey: null, name: item.title }
       : { ...item, name: catalogWithStudiesByKey.get(item.markerKey)?.name ?? item.markerKey },
@@ -206,6 +208,7 @@ async function buildOverview(
   findingsFor: (id: string) => ReturnType<typeof listFindings>,
   conflicts: ReturnType<typeof dashboardConflicts>,
   hideClearances: boolean,
+  gaps: AttentionGaps,
 ) {
   const uploadDays = new Map(
     reports.filter(({ collectedAt }) => collectedAt === null).map(({ id, date }) => [id, date]),
@@ -214,7 +217,7 @@ async function buildOverview(
     ...row,
     ...(uploadDays.get(row.reportId) === row.date && { uploaded: true }),
   });
-  const attention = nameAttention(visits, alerts).map((item) =>
+  const attention = nameAttention(visits, alerts, gaps).map((item) =>
     item.kind === "marker"
       ? { ...withUploadDay(item), previous: item.previous && withUploadDay(item.previous) }
       : withUploadDay(item),
@@ -322,15 +325,34 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
   }));
   const done = allDone.slice(0, latestLimit);
   const { leadIndex, latest, candidates, newer } = dashboardReports(done);
-  const [storedRows, newerRows, { findings, history, studies }] = await Promise.all([
+  const [storedRows, newerRows, { findings, history: historyRows, studies }] = await Promise.all([
     latest ? repo.listAssessedMarkers(latest.id) : [],
     Promise.all(newer.map(({ id }) => repo.listAssessedMarkers(id))),
     dashboardFindings(userId, profileId, alerts, candidates, newer).then(async (findings) => {
       const studies = conflictStudies(findings.sequences, new Set(allDone.map(({ id }) => id)));
-      const history = await repo.listMarkerHistory(userId, profileId, studies.ids);
+      const history = await repo.listMarkerHistory(
+        userId,
+        profileId,
+        studies.ids,
+        isUncheckedPrintedReading,
+      );
       return { findings, history, studies };
     }),
   ]);
+  const history: typeof historyRows = [];
+  const gaps: AttentionGaps[number][] = [];
+  const slots = new Map<string, number>();
+  const retained = new Set<string>();
+  for (const row of historyRows) {
+    const { markerKey, reportId, studyId } = row;
+    if (!slots.has(reportId)) slots.set(reportId, retained.size);
+    if (!studyId && isUncheckedPrintedReading(row)) {
+      gaps.push({ markerKey, reportId, slot: slots.get(reportId)! });
+    } else {
+      history.push(row);
+      if (!studyId) retained.add(reportId);
+    }
+  }
   const studiesOf = (id: string) => findings.sequences.get(id)?.current.studies ?? [];
   const newSince = newer.map(({ id, date, labName }, index) => ({
     id,
@@ -357,6 +379,7 @@ export async function getDashboard(userId: string, profileId: string, locale: Te
     findings.findingsFor,
     dashboardConflicts(visits, [...history, ...studies.readings]),
     warning.uncheckedCause === "range" || warning.uncheckedCause === "both",
+    gaps,
   );
   if (!latest)
     return {

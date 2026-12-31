@@ -120,6 +120,13 @@ export function assessed(point: SeriesRow) {
   );
 }
 
+export function isUncheckedPrintedReading(
+  row: SeriesRow & { markerKey: string | null; value: number | null },
+) {
+  const { markerKey: key, value } = row;
+  return !!key && printedUnits.has(key) && Number.isFinite(value) && !assessed(row);
+}
+
 /** An unchecked spelling can belong to another specimen, such as pleural fluid. */
 export function fitsSeries(entry: Marker, row: SeriesRow, latest: SeriesRow) {
   if (row.unit === latest.unit) return true;

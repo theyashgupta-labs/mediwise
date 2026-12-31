@@ -207,6 +207,65 @@ describe("attention across printed unit spellings", () => {
   });
 });
 
+describe("attention with an unchecked hemoglobin or ESR reading", () => {
+  const risk = row("hemoglobin", 8, "risk", [13, 17], "gm%");
+  const watch = row("hemoglobin", 12, "watch", [13, 17], "g/dL");
+  const days = ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"];
+
+  test.each([
+    ["hemoglobin", risk, watch],
+    [
+      "esr",
+      row("esr", 40, "risk", [0, 15], "mm/1st hr"),
+      row("esr", 20, "watch", [0, 15], "mm/hr"),
+    ],
+  ] as const)("a %s gap withholds improvement and keeps the checked values", (key, first, last) => {
+    const visits = [visit("first", days[0]!, [first]), visit("last", days[2]!, [last])];
+    const gap = { markerKey: key, reportId: "gap", slot: 1 };
+    expect(buildAttention(visits)).toMatchObject([{ direction: "improving" }]);
+    expect(buildAttention(visits, [], [gap])).toMatchObject([
+      {
+        markerKey: key,
+        group: "watch",
+        status: "watch",
+        value: last.value,
+        direction: "stable",
+        previous: { reportId: "first", value: first.value },
+      },
+    ]);
+  });
+
+  test.each([
+    ["worsening", [risk, { ...risk, value: 7 }], "hemoglobin", 8],
+    ["improving", [risk, { ...risk, value: 9 }, watch], "hemoglobin", 9],
+    ["improving", [risk, watch], "esr", 8],
+  ] as const)(
+    "the checked comparison stays %s when the gap cannot withhold it",
+    (direction, rows, markerKey, previous) => {
+      const dates = [days[0]!, days[2]!, days[3]!];
+      const visits = rows.map((marker, index) => visit(String(index), dates[index]!, [marker]));
+      const gap = { markerKey, reportId: "gap", slot: 1 };
+      expect(buildAttention(visits, [], [gap])).toMatchObject([
+        { markerKey: "hemoglobin", direction, previous: { value: previous } },
+      ]);
+    },
+  );
+
+  test("a same-day unchecked visit counts only when it falls between the chosen visits", () => {
+    const first = visit("first", days[0]!, [risk]);
+    const last = visit("last", days[1]!, [watch]);
+    const gap = { markerKey: "hemoglobin", reportId: "gap", slot: 1 };
+    const visits = [first, last];
+    expect(buildAttention(visits, [], [gap])).toMatchObject([{ direction: "stable" }]);
+    expect(buildAttention(visits, [], [{ ...gap, slot: 2 }])).toMatchObject([
+      { direction: "improving" },
+    ]);
+    expect(buildAttention(visits, [], [{ ...gap, reportId: last.reportId }])).toMatchObject([
+      { direction: "improving" },
+    ]);
+  });
+});
+
 test("attention shows worsening for critical calcium without a stored range", () => {
   const visits = [
     visit("a", "2026-01-05", [row("calcium", 9.5, "optimal", [8.6, 10.2], "mg/dL")]),
