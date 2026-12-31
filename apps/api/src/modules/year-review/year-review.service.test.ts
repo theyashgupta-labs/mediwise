@@ -3,7 +3,6 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { purgePendingSaves } from "../spend/index.js";
-import { countDraftsLastDay, insertLostUsage } from "../spend/spend.repo.js";
 import { listSeries } from "../trends/index.js";
 import type { saveIntro as saveIntroToRepo } from "./year-review.repo.js";
 import {
@@ -21,17 +20,21 @@ const { findProfileById, listDoneReports, findIntro, saveIntro, create } = vi.ho
   saveIntro: vi.fn(),
   create: vi.fn(),
 }));
+const { countDraftsLastDay, insertLostUsage } = vi.hoisted(() => ({
+  countDraftsLastDay: vi.fn(async () => 0),
+  insertLostUsage: vi.fn(),
+}));
 
 vi.mock("../profiles/profiles.repo.js", () => ({ findProfileById }));
 vi.mock("../links/links.repo.js", () => ({ listProfileLinks: async () => [] }));
 vi.mock("../trends/trends.repo.js", () => ({ listDoneReports, listMarkerRows }));
 vi.mock("./year-review.repo.js", () => ({ findIntro, saveIntro }));
 vi.mock("../spend/spend.repo.js", () => ({
-  insertLostUsage: vi.fn(),
+  insertLostUsage,
   deleteUsageEstimate: vi.fn(),
   listUserJobsLast30Days: async () => [],
   listUserQuestionsLast30Days: async () => [],
-  countDraftsLastDay: vi.fn(async () => 0),
+  countDraftsLastDay,
   listJobsThisMonth: async () => [],
   listQuestionsThisMonth: async () => [],
 }));

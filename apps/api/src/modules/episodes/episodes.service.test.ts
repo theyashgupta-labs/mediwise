@@ -5,7 +5,6 @@ import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { estimateTokens } from "../assistant/index.js";
 import { purgePendingSaves, userCostCentsLastDay } from "../spend/index.js";
-import { countDraftsLastDay, insertLostUsage } from "../spend/spend.repo.js";
 import { findOwnedEpisode, saveSummary } from "./episodes.repo.js";
 import {
   currentEpisodeSummary,
@@ -18,6 +17,17 @@ type StoredSummary = { summary: Summary; owner: string; reportIds: string[]; wri
 type Job = { userId: string; outputTokens: number; draft?: true };
 const { create } = vi.hoisted(() => ({ create: vi.fn() }));
 const jobs: Job[] = [];
+const { countDraftsLastDay, insertLostUsage } = vi.hoisted(() => ({
+  countDraftsLastDay: vi.fn(
+    async (owner: string) => jobs.filter((job) => job.userId === owner && job.draft).length,
+  ),
+  insertLostUsage: vi.fn(
+    async (userId: string, tokens: { outputTokens: number; estimate?: true }) => {
+      if (tokens.estimate) return;
+      jobs.push(structuredClone({ userId, ...tokens }));
+    },
+  ),
+}));
 const summaries = new Map<string, StoredSummary>();
 const episodeKey = "user:episode";
 
@@ -26,21 +36,14 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   anthropic: { messages: { create } },
 }));
 vi.mock("../spend/spend.repo.js", () => ({
-  countDraftsLastDay: vi.fn(
-    async (owner: string) => jobs.filter((job) => job.userId === owner && job.draft).length,
-  ),
+  countDraftsLastDay,
   listJobsThisMonth: async () => structuredClone(jobs),
   listUserJobsLastDay: async (owner: string) => jobs.filter((job) => job.userId === owner),
   listUserJobsLast30Days: async (owner: string) => jobs.filter((job) => job.userId === owner),
   listUserQuestionsLast30Days: async () => [],
   listQuestionsThisMonth: async () => [],
   deleteUsageEstimate: vi.fn(),
-  insertLostUsage: vi.fn(
-    async (userId: string, tokens: { outputTokens: number; estimate?: true }) => {
-      if (tokens.estimate) return;
-      jobs.push(structuredClone({ userId, ...tokens }));
-    },
-  ),
+  insertLostUsage,
 }));
 vi.mock("../findings/findings.repo.js", () => ({
   findVisit: async (id: string) => ({ visit: visits.find(({ reportId }) => reportId === id) }),
