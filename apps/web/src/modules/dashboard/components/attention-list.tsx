@@ -6,6 +6,7 @@ import { Section } from "@/common/components/section";
 import { StatusBadge } from "@/common/components/status-badge";
 import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { dashboardMessages } from "@/config/messages/dashboard";
+import { trendsMessages } from "@/config/messages/trends";
 import { formatShortPlainDate } from "@/common/utils/date";
 import { Button } from "@/common/components/controls/button";
 import { formatDelta } from "@/modules/markers";
@@ -23,6 +24,7 @@ type AttentionListProps = {
   items: AttentionItem[];
   latestUnchecked?: boolean;
   uncheckedCause?: Dashboard["uncheckedCause"];
+  conflicts?: NonNullable<Dashboard["conflicts"]>["markers"];
   first: number;
 };
 
@@ -80,16 +82,18 @@ export function AttentionList({
   first,
   latestUnchecked = false,
   uncheckedCause,
+  conflicts,
 }: AttentionListProps) {
-  const t = dashboardMessages(useT());
-  const text = t.attention;
+  const catalog = useT();
+  const text = dashboardMessages(catalog).attention;
   const [picked, setFilter] = useState<AttentionFilter>("all");
   const filterable = items.length > first;
   const filter = filterable ? picked : "all";
   const shown = items.filter((item) => matchesFilter(item, filter));
+  const count = items.length + (conflicts?.length ?? 0);
   return (
-    <Section id="needs-attention" title={text.title} count={items.length} action={<TrendsLink />}>
-      {(latestUnchecked || items.length === 0) && (
+    <Section id="needs-attention" title={text.title} count={count} action={<TrendsLink />}>
+      {(latestUnchecked || count === 0) && (
         <p data-card className="rounded-xl border bg-card p-4 text-muted-foreground">
           {latestUnchecked ? uncheckedMessage(text, uncheckedCause) : text.none}
         </p>
@@ -130,6 +134,17 @@ export function AttentionList({
           <p className="text-sm text-muted-foreground">{text.source}</p>
         </div>
       )}
+      {conflicts?.map(({ markerKey, name, date }) => (
+        <Link
+          key={`${markerKey}:${date}`}
+          to="/trends/$markerKey"
+          params={{ markerKey }}
+          className="block rounded-xl border bg-card p-4 underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
+          data-card
+        >
+          {name} · {formatShortPlainDate(date)} · {trendsMessages(catalog).conflict}
+        </Link>
+      ))}
     </Section>
   );
 }

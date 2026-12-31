@@ -1,5 +1,5 @@
-import { catalogWithStudiesByKey } from "./catalog/index.js";
-import { heldCountKey, isReversedRange, sameScale } from "./normalise.js";
+import { catalogWithStudiesByKey, type Marker } from "./catalog/index.js";
+import { fitsSeries, heldCountKey, isReversedRange, sameScale } from "./normalise.js";
 import { findTextRule, rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
@@ -49,6 +49,35 @@ export function isFlaggedOptimal(
   if (row.value !== null || !row.valueText || !row.markerKey) return false;
   const entry = catalogWithStudiesByKey.get(row.markerKey);
   return !!entry && findTextRule(entry, row.valueText)?.status === "optimal";
+}
+
+export function readingsByDay<
+  Row extends { reportId: string; markerKey: string | null; performedAt?: string | null },
+>(dates: ReadonlyMap<string, string>, rows: Row[]) {
+  const readings = new Map<string, Row[]>();
+  for (const row of rows) {
+    const date = dates.get(row.reportId);
+    if (!date || !row.markerKey || (row.performedAt != null && row.performedAt !== date)) continue;
+    const key = `${row.markerKey}:${date}`;
+    const day = readings.get(key) ?? [];
+    day.push(row);
+    readings.set(key, day);
+  }
+  return readings;
+}
+
+export function dayConflict<Row extends Pick<VisitMarker, "value" | "status" | "unit">>(
+  entry: Marker,
+  day: Row[],
+) {
+  const assessed = day.flatMap((row) =>
+    row.status != null && row.value != null && Number.isFinite(row.value)
+      ? [{ row, status: row.status, value: row.value }]
+      : [],
+  );
+  return assessed.filter(({ row, status }) =>
+    assessed.some((other) => other.status !== status && fitsSeries(entry, row, other.row)),
+  );
 }
 
 type Point = {

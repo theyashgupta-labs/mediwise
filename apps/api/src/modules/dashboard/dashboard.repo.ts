@@ -1,5 +1,5 @@
 import { heldCountKey, isFlaggedOptimal } from "@mediwise/engine";
-import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import {
   canRetryReport,
@@ -8,7 +8,14 @@ import {
   reportFileNames,
   reportPageFiles,
 } from "../../db/fragments.js";
-import { findings, profiles, reportMarkers, reports } from "../../db/schema.js";
+import {
+  findings,
+  profiles,
+  reportMarkers,
+  reports,
+  studies,
+  studyMeasurements,
+} from "../../db/schema.js";
 import { cipherFor } from "../../db/user-keys.js";
 
 const reportDate = sql<string>`coalesce(${reports.collectedAt}, (${reports.createdAt} at time zone 'UTC')::date)::text`;
@@ -115,11 +122,15 @@ const doneOfProfile = (ownerUserId: string, profileId: string) =>
   and(ofProfile(ownerUserId, profileId), eq(reports.status, "done"));
 
 /** Sort worst last within a report because attention keeps the final row per date. */
-export async function listMarkerHistory(ownerUserId: string, profileId: string) {
-  const rows = await db
+export async function listMarkerHistory(
+  ownerUserId: string,
+  profileId: string,
+  loadedStudyIds?: string[],
+) {
+  const scope = { reportId: reports.id, date: reportDate.as("date"), createdAt: reports.createdAt };
+  const markers = db
     .select({
-      reportId: reports.id,
-      date: reportDate,
+      ...scope,
       markerKey: reportMarkers.markerKey,
       value: reportMarkers.value,
       valueText: reportMarkers.valueText,
@@ -127,6 +138,8 @@ export async function listMarkerHistory(ownerUserId: string, profileId: string) 
       status: reportMarkers.status,
       calibratedLow: reportMarkers.calibratedLow,
       calibratedHigh: reportMarkers.calibratedHigh,
+      studyId: sql<string | null>`null::uuid`.as("study_id"),
+      performedAt: sql<string | null>`null::date`.as("performed_at"),
     })
     .from(reportMarkers)
     .innerJoin(reports, eq(reports.id, reportMarkers.reportId))
@@ -137,10 +150,41 @@ export async function listMarkerHistory(ownerUserId: string, profileId: string) 
         isNotNull(reportMarkers.markerKey),
         isNotNull(reportMarkers.value),
       ),
-    )
-    .orderBy(asc(reportDate), asc(reports.createdAt), sql`${reportMarkers.status} asc nulls first`);
+    );
+  const history = !loadedStudyIds
+    ? markers
+    : markers.unionAll(
+        db
+          .select({
+            ...scope,
+            markerKey: studyMeasurements.key,
+            value: studyMeasurements.value,
+            valueText: studyMeasurements.valueText,
+            unit: studyMeasurements.unit,
+            status: studyMeasurements.status,
+            calibratedLow: sql<number | null>`null::double precision`,
+            calibratedHigh: sql<number | null>`null::double precision`,
+            studyId: studies.id,
+            performedAt: studies.performedAt,
+          })
+          .from(studyMeasurements)
+          .innerJoin(studies, eq(studies.id, studyMeasurements.studyId))
+          .innerJoin(reports, eq(reports.id, studies.reportId))
+          .innerJoin(profiles, eq(profiles.id, reports.profileId))
+          .where(
+            and(
+              doneOfProfile(ownerUserId, profileId),
+              isNotNull(studyMeasurements.value),
+              isNotNull(studyMeasurements.status),
+              loadedStudyIds.length ? notInArray(studies.id, loadedStudyIds) : undefined,
+            ),
+          ),
+      );
+  const rows = await history.orderBy(sql`date, created_at, status asc nulls first`);
   return rows
-    .flatMap(({ markerKey, ...row }) => (markerKey ? [{ markerKey, ...row }] : []))
+    .flatMap(({ markerKey, createdAt: _createdAt, ...row }) =>
+      markerKey ? [{ markerKey, ...row }] : [],
+    )
     .filter((row) => row.status || isFlaggedOptimal(row) || heldCountKey(row));
 }
 

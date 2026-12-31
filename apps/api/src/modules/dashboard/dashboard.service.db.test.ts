@@ -255,17 +255,38 @@ test("Home keeps stable glucose and new B12 patterns after a held-only report", 
   expect(patterns.find(({ key }) => key === "b12_deficiency")?.change).toBe("new");
 });
 
-test("a same-day ECG conflict keeps the base dashboard response", async () => {
+test.each([
+  { performedAt: "2026-06-11", withLab: true, disputed: true },
+  { performedAt: null, withLab: true, disputed: true },
+  { performedAt: "2026-06-10", withLab: true, disputed: false },
+  { performedAt: null, withLab: false, disputed: true },
+])("ECG conflict evidence with study date $performedAt and lab $withLab", async (example) => {
+  const { performedAt, withLab, disputed } = example;
   const userId = randomUUID();
-  const first = dense[0]!;
+  const date = "2026-06-11";
+  const pulse = {
+    ...dense[0]!.markers[0]!,
+    markerKey: "heart_rate",
+    value: 72,
+    unit: "bpm",
+    status: "optimal",
+    calibratedLow: 60,
+    calibratedHigh: 100,
+  } as const;
+  const neutral = { ...pulse, markerKey: "glucose_fasting", value: 90, unit: "mg/dL" };
+  const visit = (collectedAt: string, markers: (typeof dense)[number]["markers"]) => ({
+    ...dense[0]!,
+    collectedAt,
+    markers,
+  });
   const { profileId, reportIds } = await insertDenseHistory(userId, [
-    first,
-    { ...first, collectedAt: dense[1]!.collectedAt, createdAt: dense[1]!.createdAt },
+    visit("2026-06-10", [withLab ? { ...pulse, value: 150, status: "risk" } : neutral]),
+    visit(date, [withLab ? pulse : neutral]),
+    ...(withLab ? [] : [visit("2026-06-12", [neutral])]),
   ]);
-  const reportId = reportIds[0]!;
+  const reportId = reportIds[1]!;
   const reportFileId = randomUUID();
-  const firstStudy = randomUUID();
-  const secondStudy = randomUUID();
+  const studyId = randomUUID();
   await db.insert(reportFiles).values({
     id: reportFileId,
     reportId,
@@ -273,18 +294,31 @@ test("a same-day ECG conflict keeps the base dashboard response", async () => {
     mime: "application/pdf",
     size: 1000,
   });
-  await db.insert(studies).values([
-    { id: firstStudy, reportId, reportFileId, kind: "ecg", pageIndex: 0 },
-    { id: secondStudy, reportId, reportFileId, kind: "ecg", pageIndex: 1 },
-  ]);
+  const study = { reportId, reportFileId, kind: "ecg" as const };
   const marker = { key: "heart_rate", unit: "bpm" };
-  await db
-    .insert(studyMeasurements)
-    .values({ ...marker, studyId: firstStudy, value: 72, status: "optimal" });
+  await db.insert(studies).values({ ...study, id: studyId, pageIndex: 1, performedAt });
+  if (!withLab) {
+    const firstStudy = randomUUID();
+    await db.insert(studies).values({ ...study, id: firstStudy, pageIndex: 0 });
+    await db
+      .insert(studyMeasurements)
+      .values({ ...marker, studyId: firstStudy, value: 72, status: "optimal" });
+  }
   const before = await getDashboard(userId, profileId);
+  expect(before.attention).toEqual([]);
 
-  await db
-    .insert(studyMeasurements)
-    .values({ ...marker, studyId: secondStudy, value: 150, status: "risk" });
-  expect(await getDashboard(userId, profileId)).toEqual(before);
+  await db.insert(studyMeasurements).values({ ...marker, studyId, value: 150, status: "risk" });
+  const { conflicts, ...legacy } = await getDashboard(userId, profileId);
+  if (!withLab) expect(legacy).toEqual(before);
+  for (const key of ["attention", "patterns", "suggestions"] as const) {
+    expect(legacy[key]).toEqual(before[key]);
+  }
+  expect(conflicts).toEqual(
+    disputed
+      ? {
+          markers: [{ markerKey: "heart_rate", name: "Heart rate on the ECG", date }],
+          clearedPatterns: [],
+        }
+      : undefined,
+  );
 });
