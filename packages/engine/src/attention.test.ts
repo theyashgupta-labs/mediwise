@@ -4,6 +4,7 @@ import {
   type AttentionVisit,
   buildAttention,
   dayConflict,
+  dayTextConflict,
   readingsByDay,
   seriesOf,
   studyReadingsByDay,
@@ -123,6 +124,53 @@ describe("same-day reading conflicts", () => {
   test("readings on different scales give no conflict", () => {
     expect(dayConflict(entry, [optimal, { ...risk, unit: "g/L" }])).toEqual([]);
   });
+});
+
+const positive = { value: null, valueText: "Positive", status: "risk" } as const;
+const negative = { value: null, valueText: "Negative", status: "optimal" } as const;
+const trace = { value: null, valueText: "Trace", status: "watch" } as const;
+const numericOptimal = { value: 1, valueText: null, status: "optimal" } as const;
+const numericRisk = { value: 2, valueText: null, status: "risk" } as const;
+
+test.each([
+  { a: negative, b: positive, conflict: true },
+  { a: negative, b: trace, conflict: true },
+  { a: negative, b: { ...trace, status: null }, conflict: false },
+  { a: negative, b: { ...negative, valueText: "Non-reactive" }, conflict: false },
+  { a: positive, b: { ...positive, valueText: "Reactive" }, conflict: false },
+  { a: negative, b: { value: null, valueText: "Unknown", status: null }, conflict: false },
+  { a: negative, b: { ...negative, status: null }, conflict: false },
+  { a: positive, b: { ...negative, status: null }, conflict: false },
+  { a: trace, b: numericOptimal, conflict: true },
+  { a: positive, b: numericRisk, conflict: false },
+  { a: positive, b: { ...numericRisk, status: null }, conflict: false },
+  { a: positive, b: { ...numericOptimal, value: Infinity }, conflict: false },
+  { a: positive, b: { ...negative, valueText: "  " }, conflict: false },
+  { a: numericOptimal, b: numericRisk, conflict: false },
+])("assessed text conflict for $a and $b is $conflict in both orders", ({ a, b, conflict }) => {
+  for (const rows of [
+    [a, b],
+    [b, a],
+  ]) {
+    expect(dayTextConflict(rows).map(({ row }) => row)).toEqual(conflict ? rows : []);
+  }
+});
+
+test("text pairs keep every endpoint in a mixed day alongside the numeric conflict", () => {
+  const entry = catalogByKey.get("hemoglobin")!;
+  const optimal = row("hemoglobin", 14, "optimal", [13, 17], "g/dL");
+  const risk = row("hemoglobin", 9, "risk", [13, 17], "g/dL");
+  const text = { ...optimal, ...positive };
+  const rows = [optimal, risk, text, { ...text }];
+  expect(dayTextConflict(rows).map(({ row }) => row)).toEqual([optimal, text, text]);
+  expect(dayConflict(entry, rows).map(({ row }) => row)).toEqual([optimal, risk]);
+
+  const incompatible = { ...risk, unit: "g/L" };
+  expect(dayConflict(entry, [optimal, incompatible, text])).toEqual([]);
+  expect(dayTextConflict([optimal, incompatible, text]).map(({ row }) => row)).toEqual([
+    optimal,
+    text,
+  ]);
 });
 
 describe("attention across printed unit spellings", () => {

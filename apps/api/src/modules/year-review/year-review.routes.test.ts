@@ -16,6 +16,7 @@ import {
   runPaidCall,
   userCostCentsLastDay,
 } from "../spend/index.js";
+import { trendsRoutes } from "../trends/index.js";
 import { currentYearReviewIntroHash, yearReviewRoutes } from "./index.js";
 
 const profileId = vi.hoisted(() => "5f0c6a8e-6c1a-4a39-9c43-2c1f7c3e2a10");
@@ -32,9 +33,10 @@ const store = vi.hoisted(() => {
   type Row = {
     reportId: string;
     markerKey: string;
-    value: number;
-    unit: string;
-    status: "optimal" | "watch" | "risk";
+    value: number | null;
+    valueText?: string;
+    unit: string | null;
+    status: "optimal" | "watch" | "risk" | null;
   };
   const reports: Report[] = [];
   const jobs: { userId?: string; outputTokens: number }[] = [];
@@ -188,6 +190,7 @@ const app = new Hono<AuthEnv>()
   .route("/me", meRoutes)
   .route("/profiles", profilesRoutes)
   .route("/reports", reportsRoutes)
+  .route("/trends", trendsRoutes)
   .route("/profiles", yearReviewRoutes);
 app.onError(handleError);
 
@@ -1081,3 +1084,116 @@ test.each([0, 1])(
     expect(store.create).toHaveBeenCalledOnce();
   },
 );
+
+test.each([false, true])(
+  "case D hides the stored intro during a text conflict, pending %s",
+  async (pending) => {
+    const user = `text-conflict-intro-${pending}`;
+    store.account.owner = user;
+    const markerKey = "hbsag";
+    const marker = { markerKey, unit: null };
+    store.rows.push({ ...marker, reportId: "r1", value: 2, status: null });
+    const hash = await currentYearReviewIntroHash(user, profileId);
+    expect(hash).toEqual(expect.any(String));
+    if (pending) store.failedSaves = 1;
+    const baseline = await writeIntro(user);
+    const reportIds = ["r1", "r2", "r3"];
+    const cached = { hash, sentences: baseline.body.intro, owner: user, reportIds };
+    expect(baseline.status).toBe(200);
+    expect(baseline.body.intro).toEqual(goodIntro.map(({ text }) => text));
+    expect(store.intros.get(profileId)).toEqual(pending ? undefined : cached);
+
+    store.rows.push(
+      { ...marker, reportId: "r3", value: null, valueText: "Negative", status: "optimal" },
+      { ...marker, reportId: "r3", value: null, valueText: "Positive", status: "risk" },
+    );
+    const { status, body } = await getReview(user);
+    expect(status).toBe(200);
+    const { conflicts, ...legacy } = body;
+    expect(legacy).toEqual({ ...baseline.body, intro: null });
+    expect(legacy.measuredOnce).toContainEqual(
+      expect.objectContaining({ markerKey, value: 2, status: "unknown", date: "2024-03-09" }),
+    );
+    expect(conflicts).toMatchObject([
+      {
+        markerKey,
+        days: [
+          {
+            date: "2025-03-29",
+            readings: [],
+            textReadings: [
+              { reportId: "r3", valueText: "Negative", status: "optimal", labName: null },
+              { reportId: "r3", valueText: "Positive", status: "risk", labName: null },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(await currentYearReviewIntroHash(user, profileId)).toBe(hash);
+    expect(await writeIntro(user)).toEqual({ status, body });
+    expect(store.intros.get(profileId)).toEqual(cached);
+
+    store.rows.pop();
+    expect(await getReview(user)).toEqual(baseline);
+    expect(await writeIntro(user)).toEqual(baseline);
+    expect(store.create).toHaveBeenCalledOnce();
+  },
+);
+
+test("legacy Year Review omits an HBsAg conflict with only text results", async () => {
+  store.reports.splice(
+    0,
+    store.reports.length,
+    { id: "r1", collectedAt: "2025-01-10", score: 80, labName: "Lab A" },
+    { id: "r2", collectedAt: "2025-02-10", score: 86, labName: "Lab B" },
+  );
+  store.rows.splice(0);
+  marker("r1", "glucose_fasting", 90, "optimal", "mg/dL");
+  const markerKey = "hbsag";
+  const text = { reportId: "r2", markerKey, value: null, unit: null };
+  store.rows.push(
+    { ...text, valueText: "Negative", status: "optimal" },
+    { ...text, valueText: "Positive", status: "risk" },
+  );
+
+  const { status, body } = await getReview();
+  expect(status).toBe(200);
+  expect(body).not.toHaveProperty("conflicts");
+  expect((await app.request(`/trends/${markerKey}?profileId=${profileId}`)).status).toBe(404);
+});
+
+test("legacy Year Review keeps the numeric Vitamin D warning when detail returns 404", async () => {
+  store.rows.splice(0);
+  const markerKey = "vitamin_d";
+  const reportId = "r3";
+  const unit = "ng/mL";
+  store.rows.push({
+    reportId,
+    markerKey,
+    value: null,
+    valueText: "Normal",
+    unit: null,
+    status: "optimal",
+  });
+  marker(reportId, markerKey, 10, "risk", unit);
+  marker(reportId, markerKey, 45, "optimal", unit);
+
+  const { status, body } = await getReview();
+  expect(status).toBe(200);
+  expect(body.conflicts).toEqual([
+    {
+      markerKey,
+      name: "Vitamin D (25-OH)",
+      days: [
+        {
+          date: "2025-03-29",
+          readings: [
+            { reportId, value: 10, status: "risk", unit, labName: null },
+            { reportId, value: 45, status: "optimal", unit, labName: null },
+          ],
+        },
+      ],
+    },
+  ]);
+  expect((await app.request(`/trends/${markerKey}?profileId=${profileId}`)).status).toBe(404);
+});

@@ -3,6 +3,10 @@ import { uuidSchema } from "../../common/validate.js";
 
 export const trendsQuerySchema = z.object({ profileId: uuidSchema });
 
+export const trendQuerySchema = trendsQuerySchema.extend({
+  textConflicts: z.literal("1").optional(),
+});
+
 export const trendParamsSchema = z.object({
   markerKey: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
 });

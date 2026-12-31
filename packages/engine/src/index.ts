@@ -599,6 +599,7 @@ export {
   type AttentionVisit,
   buildAttention,
   dayConflict,
+  dayTextConflict,
   isFlaggedOptimal,
   readingsByDay,
   seriesOf,

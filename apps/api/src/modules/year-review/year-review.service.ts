@@ -18,6 +18,7 @@ import {
   trackClaudeFailures,
 } from "../spend/index.js";
 import {
+  hasTrendPoints,
   listSeries,
   loadSeries,
   verdictChange,
@@ -337,18 +338,18 @@ export async function currentYearReviewIntroHash(userId: string, profileId: stri
 function reviewConflicts(
   series: Loaded["series"],
   readings: Awaited<ReturnType<typeof loadSeries>>["readings"],
-  dates: Map<string, string>,
+  from: string,
+  includeTextConflicts: boolean,
 ) {
   type Day = NonNullable<ReturnType<typeof watchConflict>>;
   const byMarker = new Map<string, Day[]>();
   if (!readings) return [];
-  for (const day of readings.values()) {
-    if (day.length < 2) continue;
-    const [first] = day;
-    const markerKey = first?.markerKey;
-    const date = first && dates.get(first.reportId);
-    if (!markerKey || !date) continue;
-    const conflict = watchConflict(readings, markerKey, date);
+  for (const [key, day] of readings) {
+    const markerKey = day[0]?.markerKey;
+    if (day.length < 2 || !markerKey) continue;
+    const date = key.slice(markerKey.length + 1);
+    if (date < from) continue;
+    const conflict = watchConflict(readings, markerKey, date, includeTextConflicts);
     if (!conflict) continue;
     const days = byMarker.get(markerKey) ?? [];
     days.push(conflict);
@@ -367,15 +368,23 @@ async function loadReview(userId: string, profileId: string) {
   if (!review) {
     throw new AppError(404, "A year in review needs two reports from one year");
   }
-  const dates = new Map(
-    reports
-      .map((report) => [report.id, visitDate(report)] as const)
-      .filter(([, date]) => date >= review.from),
+  const reportIds = reports
+    .filter((report) => visitDate(report) >= review.from)
+    .map(({ id }) => id);
+  const allConflicts = reviewConflicts(series, readings, review.from, true);
+  const numericConflicts = new Map(
+    reviewConflicts(series, readings, review.from, false).map((item) => [item.markerKey, item]),
   );
-  const conflicts = reviewConflicts(series, readings, dates);
+  const trendKeys = new Set(series.filter(hasTrendPoints).map(({ markerKey }) => markerKey));
+  const conflicts = allConflicts.flatMap((item) => {
+    const numeric = numericConflicts.get(item.markerKey);
+    if (numeric) return [numeric];
+    return trendKeys.has(item.markerKey) ? [item] : [];
+  });
   return {
     review,
-    reportIds: [...dates.keys()],
+    reportIds,
+    hasConflicts: allConflicts.length > 0,
     presentation: { ...(conflicts.length > 0 && { conflicts }) },
   };
 }
@@ -390,23 +399,27 @@ async function cachedIntro(profileId: string, review: YearReview, hash: string) 
 
 /** Home loads on every visit, so defer paid generation until explicitly requested. */
 export async function getYearReview(userId: string, profileId: string) {
-  const { review, presentation } = await loadReview(userId, profileId);
+  const { review, presentation, hasConflicts } = await loadReview(userId, profileId);
   const hash = introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review));
-  const intro = presentation.conflicts ? null : await cachedIntro(profileId, review, hash);
+  const intro = hasConflicts ? null : await cachedIntro(profileId, review, hash);
   return { ...review, ...presentation, intro };
 }
 
 /** Cache rejected intros as null to avoid repeat charges, but leave over-budget fallbacks uncached for later generation. */
 export async function writeYearReviewIntro(userId: string, profileId: string) {
   const pendingSave = pendingRequest();
-  const { review: initial, presentation: preview } = await loadReview(userId, profileId);
+  const {
+    review: initial,
+    presentation: preview,
+    hasConflicts: hadConflicts,
+  } = await loadReview(userId, profileId);
   const model = env.ANTHROPIC_NARRATIVE_MODEL;
   const initialHash = introHash(model, reviewFacts(initial));
   const cached = await cachedIntro(profileId, initial, initialHash);
-  if (cached) return { ...initial, ...preview, intro: preview.conflicts ? null : cached };
+  if (cached) return { ...initial, ...preview, intro: hadConflicts ? null : cached };
 
   return runPaidCall(userId, async () => {
-    const { review, reportIds, presentation } = await loadReview(userId, profileId);
+    const { review, reportIds, presentation, hasConflicts } = await loadReview(userId, profileId);
     const facts = reviewFacts(review);
     const hash = introHash(model, facts);
     const pending = pendingSave<string[] | null>("intro", userId, profileId, hash, reportIds);
@@ -424,7 +437,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
       return sentences;
     }
 
-    if (preview.conflicts || presentation.conflicts) {
+    if (hadConflicts || hasConflicts) {
       if (pending.value === undefined) return { ...review, ...presentation, intro: null };
       await save(pending.value);
       const latest = await loadReview(userId, profileId);
@@ -448,7 +461,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
           userId,
           writeIntro(facts, keys, usage, () =>
             loadReview(userId, profileId).then(
-              ({ presentation }) => Boolean(presentation.conflicts),
+              ({ hasConflicts }) => hasConflicts,
               () => {
                 reloadFailed = true;
                 return true;
@@ -468,7 +481,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
 
     const sentences = await draft();
     const latest = await loadReview(userId, profileId);
-    if (latest.presentation.conflicts) {
+    if (latest.hasConflicts) {
       return { ...latest.review, ...latest.presentation, intro: null };
     }
     const latestHash = introHash(model, reviewFacts(latest.review));

@@ -6,6 +6,7 @@ import {
   compareQuerySchema,
   earlierQuerySchema,
   trendParamsSchema,
+  trendQuerySchema,
   trendsQuerySchema,
 } from "./trends.schemas.js";
 import { compareReports, getTrend, listEarlierValues, listTrends } from "./trends.service.js";
@@ -17,7 +18,7 @@ export const trendsRoutes = new Hono<AuthEnv>()
   .get(
     "/:markerKey",
     validate("param", trendParamsSchema),
-    validate("query", trendsQuerySchema),
+    validate("query", trendQuerySchema),
     async (c) =>
       c.json(
         await getTrend(
@@ -25,6 +26,7 @@ export const trendsRoutes = new Hono<AuthEnv>()
           c.req.valid("query").profileId,
           c.req.valid("param").markerKey,
           requestLocale(c),
+          c.req.valid("query").textConflicts === "1",
         ),
       ),
   );
