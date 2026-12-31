@@ -6,16 +6,11 @@ import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
-import { formatReportDate, MarkerValue } from "@/modules/reports";
-import {
-  conflictReadings,
-  displayDirection,
-  formatChange,
-  formatShortChange,
-} from "../config/trends";
+import { MarkerValue } from "@/modules/reports";
+import { displayDirection, formatChange, formatShortChange } from "../config/trends";
 import type { TrendItem } from "../types";
 import { Sparkline } from "./sparkline";
-import { TrendConflict } from "./trend-conflict";
+import { RecentTrendConflicts } from "./trend-conflict";
 
 type TrendListProps = {
   items: TrendItem[];
@@ -85,18 +80,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
         </span>
         <ChevronRight className="hidden size-4 text-muted-foreground @2xl:block" aria-hidden />
       </Link>
-      {recent.map((point) =>
-        point.conflict ? (
-          <div key={point.reportId} className="px-4 pb-3">
-            <TrendConflict
-              date={formatReportDate(point.collectedAt, point.createdAt)}
-              primaryReportId={point.reportId}
-              earlier={point !== latest}
-              readings={conflictReadings(point, point !== latest)}
-            />
-          </div>
-        ) : null,
-      )}
+      <RecentTrendConflicts points={item.points} />
     </div>
   );
 });

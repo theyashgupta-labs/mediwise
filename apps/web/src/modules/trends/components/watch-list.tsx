@@ -11,7 +11,7 @@ import { formatDelta } from "@/modules/markers";
 import { MarkerValue } from "@/modules/reports";
 import { roundsToNoChange } from "../config/trends";
 import type { Trends, WatchItem } from "../types";
-import { TrendConflict } from "./trend-conflict";
+import { WatchConflicts } from "./trend-conflict";
 
 type WatchListProps = {
   items: WatchItem[];
@@ -64,17 +64,7 @@ function WatchRow({ item, conflict }: { item: WatchItem; conflict?: WatchConflic
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </Link>
-      {[conflict?.current, conflict?.previous].map((evidence, index) =>
-        evidence ? (
-          <div key={evidence.date} className="px-4 pb-3">
-            <TrendConflict
-              date={formatShortPlainDate(evidence.date)}
-              earlier={index === 1}
-              readings={evidence.readings}
-            />
-          </div>
-        ) : null,
-      )}
+      <WatchConflicts conflict={conflict} />
     </>
   );
 }

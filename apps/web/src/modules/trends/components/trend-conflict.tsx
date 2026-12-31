@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
+import { formatShortPlainDate } from "@/common/utils/date";
 import { markersMessages } from "@/config/messages/markers";
 import { trendsMessages } from "@/config/messages/trends";
-import { MarkerValue } from "@/modules/reports";
-import type { TrendDetail } from "../types";
+import { formatReportDate, MarkerValue } from "@/modules/reports";
+import { conflictReadings } from "../config/trends";
+import type { TrendDetail, TrendItem, Trends } from "../types";
 
 type Readings = NonNullable<TrendDetail["points"][number]["conflict"]>["readings"];
 
@@ -50,4 +52,62 @@ export function TrendConflict({ readings, date, primaryReportId, earlier }: Tren
       ))}
     </span>
   );
+}
+
+type ConflictEntry = TrendConflictProps & { key: string };
+type ConflictEntriesProps = {
+  entries: (ConflictEntry | undefined)[];
+  wrapped: boolean;
+};
+
+function ConflictEntries({ entries, wrapped }: ConflictEntriesProps) {
+  return entries.map((entry) => {
+    if (!entry) return null;
+    const { key, ...props } = entry;
+    return wrapped ? (
+      <div key={key} className="px-4 pb-3">
+        <TrendConflict {...props} />
+      </div>
+    ) : (
+      <TrendConflict key={key} {...props} />
+    );
+  });
+}
+
+type RecentTrendConflictsProps = {
+  points: (TrendItem["points"][number] & { date?: string })[];
+  detail?: boolean;
+};
+
+export function RecentTrendConflicts({ points, detail = false }: RecentTrendConflictsProps) {
+  const latest = points.at(-1);
+  const entries = points.slice(-2).map((point) => {
+    if (!point.conflict) return undefined;
+    const earlier = point !== latest;
+    return {
+      key: point.reportId,
+      date: point.date ?? formatReportDate(point.collectedAt, point.createdAt),
+      primaryReportId: point.reportId,
+      earlier,
+      readings: detail ? point.conflict.readings : conflictReadings(point, earlier),
+    };
+  });
+  return <ConflictEntries entries={entries} wrapped={!detail} />;
+}
+
+type WatchConflictsProps = {
+  conflict?: NonNullable<Trends["attentionConflicts"]>[number];
+};
+
+export function WatchConflicts({ conflict }: WatchConflictsProps) {
+  const entries = [conflict?.current, conflict?.previous].map(
+    (evidence, index) =>
+      evidence && {
+        key: evidence.date,
+        date: formatShortPlainDate(evidence.date),
+        earlier: index === 1,
+        readings: evidence.readings,
+      },
+  );
+  return <ConflictEntries entries={entries} wrapped />;
 }

@@ -15,7 +15,7 @@ import { useActiveProfile } from "@/modules/profiles";
 import { formatReportDate } from "@/modules/reports";
 import { ChangeLabel } from "../components/change-label";
 import { LabNote } from "../components/lab-note";
-import { TrendConflict } from "../components/trend-conflict";
+import { RecentTrendConflicts } from "../components/trend-conflict";
 import { TrendPoints } from "../components/trend-points";
 import { directionStyles, displayDirection, displayUnit } from "../config/trends";
 import { useTrend } from "../hooks/use-trends";
@@ -93,7 +93,6 @@ export function TrendContainer() {
     labChange: point.displayLab?.change ?? point.labChange,
     date: formatReportDate(point.collectedAt, point.createdAt),
   }));
-  const latest = points.at(-1);
   return (
     <>
       <PageHeader
@@ -117,19 +116,7 @@ export function TrendContainer() {
             <span className="text-muted-foreground">{t.detail.sinceBefore}</span>
           </p>
         )}
-        {points
-          .slice(-2)
-          .map((point) =>
-            point.conflict ? (
-              <TrendConflict
-                key={point.reportId}
-                date={point.date}
-                primaryReportId={point.reportId}
-                earlier={point !== latest}
-                readings={point.conflict.readings}
-              />
-            ) : null,
-          )}
+        <RecentTrendConflicts points={points} detail />
         {suggestion && (
           <p
             data-testid="trend-detail-suggestion"
