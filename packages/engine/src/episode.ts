@@ -1,6 +1,6 @@
 import { isFlaggedOptimal } from "./attention.js";
 import { catalogWithStudiesByKey } from "./catalog/index.js";
-import { fitsSeries } from "./normalise.js";
+import { fitsSeries, isUncheckedPrintedReading } from "./normalise.js";
 import { alertLine, rangeAlertLine } from "./patterns/study-alerts.js";
 import { cystGone, daysBetween, sameStudy } from "./sequence.js";
 import { rowTrendDirection, whiteCellRank } from "./status.js";
@@ -68,8 +68,14 @@ function flagged(status: FindingSeverity | null) {
 /** Collects every marker and study measurement of the visits, one point per visit date, the newest upload winning a date. */
 function collectPoints(visits: EpisodeVisit[]) {
   const series = new Map<string, Map<string, Point>>();
+  const uncheckedByKey = new Map<string, string[]>();
   const add = (key: string, point: Point) => {
     if (!catalogWithStudiesByKey.has(key)) return;
+    if (isUncheckedPrintedReading({ ...point, markerKey: key })) {
+      const dates = uncheckedByKey.get(key) ?? [];
+      dates.push(point.date);
+      uncheckedByKey.set(key, dates);
+    }
     const byDate = series.get(key) ?? new Map<string, Point>();
     const kept = byDate.get(point.date);
     if (kept?.reportId === point.reportId && whiteCellRank(key, kept) > whiteCellRank(key, point))
@@ -86,10 +92,14 @@ function collectPoints(visits: EpisodeVisit[]) {
       }
     }
   }
-  return [...series].map(([key, byDate]) => ({ key, points: [...byDate.values()] }));
+  return [...series].map(([key, byDate]) => ({
+    key,
+    points: [...byDate.values()],
+    uncheckedDates: uncheckedByKey.get(key) ?? [],
+  }));
 }
 
-function repeatedMarker(key: string, all: Point[]) {
+function repeatedMarker(key: string, all: Point[], uncheckedDates: string[]) {
   const entry = catalogWithStudiesByKey.get(key)!;
   const lastRow = all.at(-1)!;
   const comparable = all.filter(
@@ -114,6 +124,7 @@ function repeatedMarker(key: string, all: Point[]) {
       (entry.category === "studies" && row.status === null) ||
       isFlaggedOptimal({ ...row, markerKey: key }),
   );
+  const unchecked = uncheckedDates.some((date) => date >= first.date && date <= last.date);
   return [
     {
       markerKey: key,
@@ -126,7 +137,8 @@ function repeatedMarker(key: string, all: Point[]) {
         value,
         status,
       })),
-      direction: withheld && direction === "improving" ? ("stable" as const) : direction,
+      direction:
+        (withheld || unchecked) && direction === "improving" ? ("stable" as const) : direction,
     },
   ];
 }
@@ -189,7 +201,9 @@ export function buildEpisode(visits: EpisodeVisit[]) {
       flaggedCount: visit.markers.filter(({ status }) => flagged(status)).length,
       studies: visit.studies.map(({ kind, bodyRegion }) => ({ kind, bodyRegion })),
     })),
-    repeated: series.flatMap(({ key, points }) => repeatedMarker(key, points)),
+    repeated: series.flatMap(({ key, points, uncheckedDates }) =>
+      repeatedMarker(key, points, uncheckedDates),
+    ),
     studies: studies.map(({ visit, study }) => ({
       studyId: study.id,
       reportId: visit.reportId,

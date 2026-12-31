@@ -12,6 +12,7 @@ import {
   restoreMissingRisks,
   restoreStoredRepeats,
   typicalGapDays,
+  updateUncheckedComparisonNote,
   type Visit,
 } from "@mediwise/engine";
 import type { ReportStatus } from "@mediwise/shared";
@@ -167,7 +168,10 @@ export function rewriteHistory(
           isDeepStrictEqual(old.citedKeys, row.citedKeys) &&
           isDeepStrictEqual(old.citedStudyIds, row.citedStudyIds),
       );
-      return match ? { ...row, body: match.body } : row;
+      if (!match) return row;
+      const body =
+        row.kind === "change" ? updateUncheckedComparisonNote(match.body, row.body) : match.body;
+      return { ...row, body };
     });
     return [{ id, findings: rows, doctorQuestions: rebuilt.doctorQuestions }];
   });

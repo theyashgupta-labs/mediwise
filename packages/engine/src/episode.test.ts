@@ -178,6 +178,111 @@ describe("buildEpisode", () => {
     ]);
   });
 
+  test.each([
+    {
+      unchecked: 0,
+      direction: "stable",
+    },
+    {
+      unchecked: 1,
+      direction: "stable",
+    },
+    {
+      unchecked: 2,
+      direction: "stable",
+    },
+    {
+      unchecked: -1,
+      direction: "improving",
+    },
+  ])("ESR directions with unchecked index $unchecked", ({ unchecked, direction }) => {
+    const series = (values: number[]) =>
+      buildEpisode(
+        values.map((value, index): EpisodeVisit => {
+          const checked = index !== unchecked;
+          return {
+            reportId: String(index),
+            date: `2026-01-0${index + 1}`,
+            labName: null,
+            studies: [],
+            markers: [
+              {
+                markerKey: "esr",
+                unit: "mm/hr",
+                value,
+                valueText: null,
+                status: checked ? "risk" : null,
+                calibratedLow: checked ? 0 : null,
+                calibratedHigh: checked ? 15 : null,
+              },
+            ],
+          };
+        }),
+      ).repeated;
+
+    expect(series([40, 30, 20])).toMatchObject([
+      { direction, points: [{ value: 40 }, { value: 30 }, { value: 20 }] },
+    ]);
+    expect(series([20, 30, 40])).toMatchObject([
+      { direction: "worsening", points: [{ value: 20 }, { value: 30 }, { value: 40 }] },
+    ]);
+  });
+
+  const esr = (
+    reportId: string,
+    date: string,
+    value: number,
+    checked = true,
+    unit = "mm/hr",
+  ): EpisodeVisit => ({
+    reportId,
+    date,
+    labName: null,
+    studies: [],
+    markers: [
+      {
+        markerKey: "esr",
+        unit,
+        value,
+        valueText: null,
+        status: checked ? "risk" : null,
+        calibratedLow: checked ? 0 : null,
+        calibratedHigh: checked ? 15 : null,
+      },
+    ],
+  });
+
+  test.each([
+    ["2026-01-03", "stable"],
+    ["2026-01-01", "improving"],
+  ] as const)("a superseded unchecked ESR reading on %s yields %s", (date, direction) => {
+    const series = buildEpisode([
+      esr("A", "2026-01-02", 40),
+      esr("B", date, 35, false, date === "2026-01-01" ? "mm" : "mm/hr"),
+      esr("C", "2026-01-03", 30),
+      esr("D", "2026-01-04", 20),
+    ]).repeated;
+    expect(series).toMatchObject([
+      { direction, points: [{ value: 40 }, { value: 30 }, { value: 20 }] },
+    ]);
+  });
+
+  test.each([
+    [false, 30],
+    [true, 35],
+  ] as const)("a report with unchecked ESR stays stable (reversed: %s)", (reverse, value) => {
+    const middle = esr("B", "2026-01-03", 30);
+    const markers = [...esr("B", middle.date, 35, false).markers, ...middle.markers];
+    const series = buildEpisode([
+      esr("A", "2026-01-02", 40),
+      { ...middle, markers: reverse ? markers.toReversed() : markers },
+      esr("C", "2026-01-04", 20),
+    ]).repeated;
+    expect(series).toMatchObject([
+      { direction: "stable", points: [{ value: 40 }, { value }, { value: 20 }] },
+    ]);
+  });
+
   test("an unchecked latest reading keeps only its exact unit spelling", () => {
     const series = repeated(
       { ...hb, value: 14, unit: "g/dL" },
