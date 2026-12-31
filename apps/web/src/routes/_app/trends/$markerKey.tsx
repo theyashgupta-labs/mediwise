@@ -1,4 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { TrendContainer } from "@/modules/trends";
+import { TrendContainer, validateTrendSearch } from "@/modules/trends";
 
-export const Route = createFileRoute("/_app/trends/$markerKey")({ component: TrendContainer });
+export const Route = createFileRoute("/_app/trends/$markerKey")({
+  validateSearch: validateTrendSearch,
+  component: TrendContainer,
+});

@@ -742,6 +742,7 @@ test("route IDs and option bindings include pathless layouts", () => {
      ],
      "routes/_app/trends/$markerKey.tsx": [
        "component=@/modules/trends#TrendContainer",
+       "validateSearch=@/modules/trends#validateTrendSearch",
      ],
      "routes/_app/trends/index.tsx": [
        "component=@/modules/trends#TrendsContainer",

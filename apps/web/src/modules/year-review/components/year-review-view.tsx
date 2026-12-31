@@ -15,6 +15,7 @@ import type { MarkerInfo, Reading, YearReview } from "../types";
 
 type YearReviewViewProps = {
   review: YearReview;
+  profileId: string;
   writingIntro: boolean;
   introError: boolean;
   onWriteIntro: () => void;
@@ -46,14 +47,15 @@ function ReadingCell({ marker, reading, status = true }: ReadingCellProps) {
   );
 }
 
-type MarkerNameProps = { marker: MarkerInfo };
+type MarkerNameProps = { marker: MarkerInfo; profileId: string };
 
-function MarkerName({ marker }: MarkerNameProps) {
+function MarkerName({ marker, profileId }: MarkerNameProps) {
   if ("from" in marker && typeof marker.from.value === "string") return <span>{marker.name}</span>;
   return (
     <Link
       to="/trends/$markerKey"
       params={{ markerKey: marker.markerKey }}
+      search={{ profileId }}
       className="font-medium underline-offset-4 hover:underline"
     >
       {marker.name}
@@ -63,6 +65,7 @@ function MarkerName({ marker }: MarkerNameProps) {
 
 type ChangeListProps = {
   items: YearReview["moved" | "stillAtRisk"];
+  profileId: string;
   status?: boolean;
 };
 
@@ -107,7 +110,7 @@ function Comparison({ item, start, status = false, label, direction }: Compariso
   );
 }
 
-function ChangeList({ items, status = true }: ChangeListProps) {
+function ChangeList({ items, profileId, status = true }: ChangeListProps) {
   const t = yearReviewMessages(useT());
   return (
     <ul data-card className="divide-y rounded-xl border bg-card">
@@ -116,7 +119,7 @@ function ChangeList({ items, status = true }: ChangeListProps) {
           key={item.markerKey}
           className="grid gap-2 px-4 py-3 break-inside-avoid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_auto] sm:items-center sm:gap-4"
         >
-          <MarkerName marker={item} />
+          <MarkerName marker={item} profileId={profileId} />
           {"recentFrom" in item && item.recentFrom ? (
             <div className="space-y-3 sm:col-span-2">
               <Comparison item={item} start={item.from} label={t.risk.annual} />
@@ -143,6 +146,7 @@ function ChangeList({ items, status = true }: ChangeListProps) {
 
 export function YearReviewView({
   review,
+  profileId,
   writingIntro,
   introError,
   onWriteIntro,
@@ -195,14 +199,14 @@ export function YearReviewView({
 
       {moved.length > 0 && (
         <Section id="review-moved" title={t.moved.title} count={moved.length}>
-          <ChangeList items={moved} />
+          <ChangeList items={moved} profileId={profileId} />
         </Section>
       )}
 
       {(!review.unchecked || stillAtRisk.length > 0) && (
         <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>
           {stillAtRisk.length > 0 ? (
-            <ChangeList items={stillAtRisk} status={false} />
+            <ChangeList items={stillAtRisk} profileId={profileId} status={false} />
           ) : (
             <p className="text-muted-foreground">{t.risk.empty}</p>
           )}
@@ -221,7 +225,7 @@ export function YearReviewView({
                 key={item.markerKey}
                 className="grid gap-2 px-4 py-3 break-inside-avoid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_auto] sm:items-center sm:gap-4"
               >
-                <MarkerName marker={item} />
+                <MarkerName marker={item} profileId={profileId} />
                 <ReadingCell marker={item} reading={item} />
                 {!onceDate && (
                   <span className="text-sm text-muted-foreground">

@@ -9,7 +9,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { messages } from "@/test/messages";
-import { renderInApp, resetApp } from "@/test/render-app";
+import { renderInApp, resetApp, selfProfile } from "@/test/render-app";
 import { formatReviewDate } from "../config/year-review";
 import { YearReviewView } from "./year-review-view";
 
@@ -30,6 +30,7 @@ test("an incomplete score shows the fallback and a pending intro cannot be reque
         stillAtRisk: [],
         measuredOnce: [],
       }}
+      profileId={selfProfile.id}
       writingIntro
       introError={false}
       onWriteIntro={write}
@@ -67,6 +68,7 @@ test("the review shows both printed text values without a numeric chart link", a
         stillAtRisk: [],
         measuredOnce: [],
       }}
+      profileId={selfProfile.id}
       writingIntro={false}
       introError={false}
       onWriteIntro={vi.fn()}
@@ -113,6 +115,7 @@ test.each(["en", "hi"] as const)(
               },
             ],
           }}
+          profileId={selfProfile.id}
           writingIntro={false}
           introError={false}
           onWriteIntro={vi.fn()}

@@ -21,21 +21,31 @@ import { useTrend } from "../hooks/use-trends";
 
 const route = getRouteApi("/_app/trends/$markerKey");
 
-function BackLink() {
-  const t = trendsMessages(useT());
+function BackLink({ profileId }: { profileId?: string }) {
+  const t = useT();
   return (
     <Button asChild variant="outline">
-      <Link to="/trends">
-        <ArrowLeft aria-hidden />
-        {t.detail.back}
-      </Link>
+      {profileId ? (
+        <Link to="/year-review" search={{ profileId }}>
+          <ArrowLeft aria-hidden />
+          {t.shell.pages.yearReview}
+        </Link>
+      ) : (
+        <Link to="/trends">
+          <ArrowLeft aria-hidden />
+          {trendsMessages(t).detail.back}
+        </Link>
+      )}
     </Button>
   );
 }
 
 export function TrendContainer() {
   const { markerKey } = route.useParams();
-  const { profile, profileError } = useActiveProfile();
+  const { profileId } = route.useSearch();
+  const { profile: active, profiles, profileError } = useActiveProfile();
+  const reviewed = profiles.find((p) => p.id === profileId);
+  const profile = reviewed ?? active;
   const trend = useTrend(profile?.id, markerKey);
   useCrumbLabel(`/trends/${markerKey}`, trend.data?.name);
   const t = trendsMessages(useT());
@@ -47,13 +57,13 @@ export function TrendContainer() {
     setSwitched(shownFor !== undefined);
   }
   if (switched && trend.data) setSwitched(false);
-  const switchedAway = switched && trend.data === null;
+  const switchedAway = !reviewed && switched && trend.data === null;
 
   useEffect(() => {
     if (switchedAway) void navigate({ to: "/trends", replace: true });
   }, [switchedAway, navigate]);
 
-  if (profileError) return <ErrorState level={1} {...profileError} />;
+  if (!profile && profileError) return <ErrorState level={1} {...profileError} />;
   if (!profile || trend.isPending || switchedAway) return <LoadingState variant="page" />;
   if (trend.isError && trend.data === undefined) {
     return <ErrorState level={1} message={t.detail.loadError} onRetry={() => trend.refetch()} />;
@@ -65,7 +75,7 @@ export function TrendContainer() {
         icon={TrendingUp}
         title={t.detail.emptyTitle}
         body={t.detail.emptyBody}
-        action={<BackLink />}
+        action={<BackLink profileId={reviewed?.id} />}
       />
     );
   }
@@ -78,7 +88,11 @@ export function TrendContainer() {
   }));
   return (
     <>
-      <PageHeader title={data.name} description={t.detail.values(points.length, profile.name)} />
+      <PageHeader
+        title={data.name}
+        description={t.detail.values(points.length, profile.name)}
+        actions={reviewed && <BackLink profileId={reviewed.id} />}
+      />
       <div className="space-y-8">
         {data.change && (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
