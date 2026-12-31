@@ -1609,10 +1609,7 @@ test.each(disputedVitaminDLocales)(
     expect((await json(url, "alice", locale)).body.suggestion).toContain(supplement);
 
     store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: "2025-09-10" });
-    store.rows.push(
-      { ...text, reportId: ids.second },
-      { ...text, reportId: ids.third },
-    );
+    store.rows.push({ ...text, reportId: ids.second }, { ...text, reportId: ids.third });
     const { body } = await json(url, "alice", locale);
     expect(body.direction).toBe("worsening");
     expect(body).not.toHaveProperty("conflicting");
