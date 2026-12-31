@@ -1381,6 +1381,11 @@ test.each([true, false])(
 
     const checked = banded("hemoglobin", 8, "risk", [13, 17]);
     const unchecked = { status: null, calibratedLow: null, calibratedHigh: null };
+    const firstReport = { reportId: first.id, date: first.date };
+    const iron = [
+      { ...banded("ferritin", 10, "risk", [30, 150]), unit: "ng/mL" },
+      { ...banded("mcv", 70, "watch", [80, 100]), unit: "fL" },
+    ];
     const gapReport = { reportId: gap.id, date: gap.date, ...unchecked };
     const lastReport = { reportId: last.id, date: last.date };
     const esr = { ...marker("esr", 20, "watch"), unit: "mm/hr", ...gapReport };
@@ -1389,15 +1394,25 @@ test.each([true, false])(
     const history = vi
       .spyOn(store.repo, "listMarkerHistory")
       .mockResolvedValueOnce([
-        { ...checked, reportId: first.id, date: first.date, unit: "gm%" },
+        { ...checked, ...firstReport, unit: "gm%" },
+        ...iron.map((reading) => ({ ...reading, ...firstReport })),
         ...(gapFirst ? [esr, held, hb] : [held, esr, hb]),
         { ...checked, ...lastReport, value: 12, unit: "g/dL", status: "watch" },
+        ...iron.map((reading) => ({ ...reading, ...lastReport })),
       ]);
 
-    const { attention } = await body().finally(() => history.mockRestore());
+    const { attention, patterns } = await body().finally(() => history.mockRestore());
     expect(attention).toMatchObject([
+      { markerKey: "ferritin", reportId: last.id, direction: "stable" },
+      { markerKey: "mcv", reportId: last.id, direction: "stable" },
       { markerKey: "hemoglobin", reportId: last.id, direction: gapFirst ? "stable" : "improving" },
     ]);
+    expect(patterns).toContainEqual(
+      expect.objectContaining({
+        key: "iron_deficiency_anaemia",
+        change: gapFirst ? "stable" : "improving",
+      }),
+    );
   },
 );
 

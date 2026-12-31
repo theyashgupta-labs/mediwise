@@ -242,13 +242,17 @@ async function buildOverview(
     }),
   }));
   const clearedPatterns = new Set<string>();
-  const trends = buildPatternTrends(visits, (key, readings) => {
-    if (hideClearances) return;
-    for (const { reportId, row } of readings) {
-      const date = conflicts.dates.get(reportId);
-      if (date && conflicts.add(row.markerKey, row.unit, date)) clearedPatterns.add(key);
-    }
-  });
+  const trends = buildPatternTrends(
+    visits,
+    (key, readings) => {
+      if (hideClearances) return;
+      for (const { reportId, row } of readings) {
+        const date = conflicts.dates.get(reportId);
+        if (date && conflicts.add(row.markerKey, row.unit, date)) clearedPatterns.add(key);
+      }
+    },
+    gaps,
+  );
   const sugar = trends.find(({ key }) => key === "prediabetes");
   if (sugar && !sugar.bloodSugarRisk && sugar.change !== "cleared") {
     for (const id of new Set(sugar.matched.map(({ reportId }) => reportId))) {
