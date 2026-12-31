@@ -795,7 +795,6 @@ function blocksCystSettlement(text: string | null | undefined, oppositeSide: str
       return true;
     }
     pendingOpposite = undefined;
-    /** Keep coordination within the clause so an exemption must account for every subject. */
     for (const part of digits.split(";")) {
       const clause = part.trim();
       const directions = sides(clause, []);
