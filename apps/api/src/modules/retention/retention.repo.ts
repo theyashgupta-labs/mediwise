@@ -17,7 +17,12 @@ import {
 } from "drizzle-orm";
 import { lockUserCredits, type Tx } from "../../db/deleted-accounts.js";
 import { db } from "../../db/client.js";
-import { clearReportText, deletedReportColumns, expiredOriginal } from "../../db/fragments.js";
+import {
+  clearReportText,
+  deletedReportColumns,
+  expiredOriginal,
+  remainingEpisodeStart,
+} from "../../db/fragments.js";
 import {
   assistantQuestions,
   deletionLog,
@@ -223,7 +228,7 @@ async function deleteReportsByOwner(predicate: SQL) {
         .delete(reports)
         .where(and(inArray(reports.profileId, owned), predicate))
         .returning(deletedReportColumns);
-      await clearReportText(tx, deleted);
+      await clearReportText(tx, deleted, remainingEpisodeStart);
       return deleted.length;
     });
   }

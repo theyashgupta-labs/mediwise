@@ -1,7 +1,12 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { lockActiveAccount, type Tx } from "../../db/deleted-accounts.js";
-import { reportColumns, reportPageFiles, visitDate } from "../../db/fragments.js";
+import {
+  remainingEpisodeStart,
+  reportColumns,
+  reportPageFiles,
+  visitDate,
+} from "../../db/fragments.js";
 import { type CachedSentences, episodes, profiles, reports } from "../../db/schema.js";
 import { type Cipher, cipherFor, cipherForEpisode, cipherForProfile } from "../../db/user-keys.js";
 
@@ -82,13 +87,9 @@ export async function listOwnedReports(ownerUserId: string, ids: string[]) {
 }
 
 async function leaveEpisode(tx: Tx, episodeId: string) {
-  const oldest = sql`coalesce((select min(${visitDate}::date) from ${reports} where ${reports.episodeId} = ${episodeId}), ${episodes.startedOn})`;
   const [left] = await tx
     .update(episodes)
-    .set({
-      summary: null,
-      startedOn: sql`least(${oldest}, coalesce(${episodes.endedOn}, ${oldest}))`,
-    })
+    .set({ summary: null, startedOn: remainingEpisodeStart })
     .where(eq(episodes.id, episodeId))
     .returning({ profileId: episodes.profileId });
   if (!left) return;
