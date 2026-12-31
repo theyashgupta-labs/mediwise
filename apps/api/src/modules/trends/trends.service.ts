@@ -337,6 +337,8 @@ function toSeries(
       sameDay: sameDay.map((other) => ({
         reportId: other.report.id,
         labName: other.row.labName,
+        collectedAt: other.report.collectedAt,
+        createdAt: other.report.createdAt,
         value: other.value,
         status: statusOf(other.row),
       })),

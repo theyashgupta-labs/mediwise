@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, lte, or } from "drizzle-orm";
+import { and, eq, inArray, like, lte, or, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
@@ -485,7 +485,7 @@ test.each(["empty study", "lab and study without markers", "missing studies", "f
 );
 
 const collectionDate = "2025-05-01";
-const uploadDate = "2025-06-01";
+const uploadDate = "2026-06-01";
 
 test.each([
   {
@@ -526,7 +526,7 @@ test.each([
       episodeId,
       status: "done",
       collectedAt: previousDate,
-      createdAt: new Date(`${uploadDate}T12:00:00Z`),
+      createdAt: new Date(`${uploadDate}T20:00:00Z`),
       score: 80,
     })
     .where(eq(reports.id, reportId));
@@ -560,10 +560,10 @@ test.each([
       collectedAt: extractedDate ?? null,
       score: expect.any(Number),
     });
-    const [visit] = await db
-      .select({ date: visitDate })
-      .from(reports)
-      .where(eq(reports.id, reportId));
+    const [visit] = await db.transaction(async (tx) => {
+      await tx.execute(sql`set local time zone 'Asia/Kolkata'`);
+      return tx.select({ date: visitDate }).from(reports).where(eq(reports.id, reportId));
+    });
     expect(visit?.date).toBe(extractedDate ?? uploadDate);
   }
 });

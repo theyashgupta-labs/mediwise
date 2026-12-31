@@ -119,9 +119,11 @@ export const reports = {
     report: "Report",
     labs: "Labs",
     collectedOn: "Collected on",
+    uploadedOn: "Uploaded on",
     reportedOn: "Reported on",
     note: "Notes for this visit, written by the patient",
-    previousFrom: (source: string) => `Previous values are from ${source}.`,
+    previousFrom: (source: string, uploaded = false) =>
+      uploaded ? `Previous values · ${source}` : `Previous values are from ${source}.`,
     higher: "Higher now",
     lower: "Lower now",
     columns: {

@@ -4,6 +4,7 @@ import { formatCount } from "../locales";
 
 export const report: Messages["report"] = {
   title: "आपकी रिपोर्ट",
+  uploadedOn: (date: string) => review(`${date} को अपलोड किया गया`),
   markerCount: (count: number) => `${formatCount("hi", count)} मार्कर`,
   loadError: "हम यह रिपोर्ट लोड नहीं कर सके।",
   readError: "हम यह रिपोर्ट पढ़ नहीं सके।",

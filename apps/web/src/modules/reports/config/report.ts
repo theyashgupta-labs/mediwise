@@ -44,13 +44,14 @@ export function conditionValue(value: number | string, unit: string) {
 }
 
 /**
- * Formats the collection date, or the upload date when the lab date is not known.
+ * Formats the collection date, or labels the UTC upload day when the lab date is unknown.
  *
  * @remarks
- * `collectedAt` is a plain date, so it is read in UTC to keep the day from shifting.
+ * Both dates are formatted in UTC so the displayed day agrees with the API.
  */
 export function formatReportDate(collectedAt: string | null, createdAt: string) {
-  return collectedAt ? formatShortPlainDate(collectedAt) : formatShortLocalDate(createdAt);
+  if (collectedAt) return formatShortPlainDate(collectedAt);
+  return reportMessages(getT()).uploadedOn(formatShortPlainDate(createdAt));
 }
 
 type PickerReport = Pick<ReportSummary, "id" | "title" | "collectedAt" | "createdAt"> & {
@@ -74,8 +75,13 @@ export function uniqueLabels(reports: PickerReport[], picker: "link" | "compare"
     for (const { label } of items) counts.set(label, (counts.get(label) ?? 0) + 1);
     for (const item of items) {
       if (counts.get(item.label) === 1) continue;
-      const { fileName, createdAt } = item.report;
-      const suffix = by === "file" ? fileName : formatShortLocalDate(createdAt);
+      const { fileName, collectedAt, createdAt } = item.report;
+      const suffix =
+        by === "file"
+          ? fileName
+          : collectedAt
+            ? formatShortLocalDate(createdAt)
+            : formatReportDate(null, createdAt);
       if (suffix && (by === "file" || suffix !== item.label)) item.label += `, ${suffix}`;
     }
   }

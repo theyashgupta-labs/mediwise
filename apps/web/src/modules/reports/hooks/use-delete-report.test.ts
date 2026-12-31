@@ -176,7 +176,14 @@ test("deletion removes a report from inactive pages and preserves cursors and si
 test.each([false, true])(
   "a 429 after deleting the only row leaves an empty list with a pending poll=%s",
   async (pending) => {
-    const item = { id: "sample", status: "processing", title: "Sample panel", fileNames: [] };
+    const item = {
+      id: "sample",
+      status: "processing",
+      title: "Sample panel",
+      fileNames: [],
+      createdAt: "2026-08-04T12:00:00Z",
+      collectedAt: null,
+    };
     const page = { items: [item], nextCursor: null };
     let deleted = false;
     let release!: () => void;

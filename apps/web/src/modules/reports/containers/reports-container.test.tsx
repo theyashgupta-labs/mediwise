@@ -24,7 +24,14 @@ test.each([() => problem(403), () => []])(
 );
 
 async function failOlderPage(status: number, retry?: (path: string) => Promise<Response>) {
-  const recent = { id: "recent", title: "Recent panel", fileNames: [], status: "done" };
+  const recent = {
+    id: "recent",
+    title: "Recent panel",
+    fileNames: [],
+    status: "done",
+    createdAt: "2026-08-04T12:00:00Z",
+    collectedAt: null,
+  };
   const older = { ...recent, id: "older", title: "Older panel" };
   let failed = false;
   familyNetwork({

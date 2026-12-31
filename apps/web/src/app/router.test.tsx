@@ -493,7 +493,16 @@ test.each(["removed", "removed before two restores", "malformed", "missing user"
     auth.enter("A");
     familyNetwork({
       "GET /reports": () => ({
-        items: [{ id: "sample", status: "done", title: "Sample panel", fileNames: [] }],
+        items: [
+          {
+            id: "sample",
+            status: "done",
+            title: "Sample panel",
+            fileNames: [],
+            createdAt: "2026-08-04T12:00:00Z",
+            collectedAt: null,
+          },
+        ],
         nextCursor: null,
       }),
     });
@@ -574,7 +583,16 @@ test.each(["/reports", "/ask", "signed out", "switched again"])(
         assistant: { ...me.assistant, enabled: true },
       }),
       "GET /reports": () => ({
-        items: [{ id: "sample", status: "done", title, fileNames: [] }],
+        items: [
+          {
+            id: "sample",
+            status: "done",
+            title,
+            fileNames: [],
+            createdAt: "2026-08-04T12:00:00Z",
+            collectedAt: null,
+          },
+        ],
         nextCursor: null,
       }),
       [`GET /profiles/${selfProfile.id}/questions`]: () => [

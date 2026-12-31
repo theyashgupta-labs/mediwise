@@ -9,6 +9,7 @@ import {
   pageFileRows,
   refundHeldCredits,
   reportPageFiles,
+  visitDate as reportDate,
   type SavedPageFile,
 } from "../../db/fragments.js";
 import {
@@ -230,7 +231,6 @@ export async function deleteProfile(ownerUserId: string, id: string) {
   });
 }
 
-const reportDate = sql<string>`coalesce(${reports.collectedAt}, ${reports.createdAt}::date)::text`;
 const exportReportColumns = {
   reportId: reports.id,
   reportDate,

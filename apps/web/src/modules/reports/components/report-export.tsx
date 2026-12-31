@@ -248,7 +248,9 @@ function ExportBody({
     ...person,
     [text.report, header.title],
     [text.labs, report.labs.join(", ")],
-    [text.collectedOn, header.collectedAt && formatShortPlainDate(header.collectedAt)],
+    header.collectedAt || !report.createdAt
+      ? [text.collectedOn, header.collectedAt && formatShortPlainDate(header.collectedAt)]
+      : [text.uploadedOn, formatShortPlainDate(report.createdAt)],
     ...(header.reportedAt
       ? [[text.reportedOn, formatShortPlainDate(header.reportedAt)] as ExportDetail]
       : []),
@@ -326,6 +328,7 @@ function ExportBody({
               [source.labName, formatReportDate(source.collectedAt, source.createdAt)]
                 .filter(Boolean)
                 .join(", "),
+              !source.collectedAt,
             )}
           </p>
         )}
