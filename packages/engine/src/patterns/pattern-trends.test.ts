@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import fixture from "../../fixtures/dense-history.json";
 import { type AttentionVisit, buildAttention } from "../attention.js";
 import { catalogByKey } from "../catalog/index.js";
@@ -733,6 +733,57 @@ describe("buildPatternTrends", () => {
   test("a B12 value in a unit the catalog does not use never meets the value condition", () => {
     const visits = [visit("a", "2026-01-05", [homocysteine(18), b12(100, "bananas")])];
     expect(trend(visits, "b12_deficiency")).toBeUndefined();
+  });
+});
+
+describe("clearance evidence", () => {
+  const watchHoma = row("homa_ir", 2.5, "watch", [null, 2], "index");
+  const normalHoma = row("homa_ir", 1.5, "optimal", [null, 2], "index");
+
+  test("a clearance reports its key and the readings of both visits once", () => {
+    const onClearance = vi.fn();
+    const visits = [visit("a", "2026-06-10", [watchHoma]), visit("b", "2026-06-11", [normalHoma])];
+    buildPatternTrends(visits, onClearance);
+    expect(onClearance.mock.calls).toMatchObject([
+      [
+        "insulin_resistance",
+        [
+          { reportId: "a", row: watchHoma },
+          { reportId: "b", row: normalHoma },
+        ],
+      ],
+    ]);
+  });
+
+  test("the ratio contributes both markers only to the state that can use it", () => {
+    const onClearance = vi.fn();
+    const hdl = row("hdl_cholesterol", 65, "optimal", [40, null], "mg/dL");
+    const triglycerides = row("triglycerides", 130, "optimal", [null, 150], "mg/dL");
+    const visits = [
+      visit("a", "2026-06-10", [watchHoma, hdl]),
+      visit("b", "2026-06-11", [normalHoma, triglycerides, hdl]),
+    ];
+    buildPatternTrends(visits, onClearance);
+    expect(onClearance.mock.calls).toMatchObject([
+      [
+        "insulin_resistance",
+        [
+          { reportId: "a", row: watchHoma },
+          { reportId: "b", row: normalHoma },
+          { reportId: "b", row: triglycerides },
+          { reportId: "b", row: hdl },
+        ],
+      ],
+    ]);
+  });
+
+  test("an active pattern reports no clearance evidence", () => {
+    const onClearance = vi.fn();
+    const visits = [visit("a", "2026-06-10", [watchHoma]), visit("b", "2026-06-11", [watchHoma])];
+    expect(buildPatternTrends(visits, onClearance)).toMatchObject([
+      { key: "insulin_resistance", change: "stable" },
+    ]);
+    expect(onClearance).not.toHaveBeenCalled();
   });
 });
 
