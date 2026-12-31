@@ -10,7 +10,8 @@ import { yearReviewMessages } from "@/config/messages/year-review";
 import { Button } from "@/common/components/controls/button";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
-import { formatReviewDate, movedCount } from "../config/year-review";
+import { TrendConflict } from "@/modules/trends";
+import { countedMoves, formatReviewDate, movedCount } from "../config/year-review";
 import type { MarkerInfo, Reading, YearReview } from "../types";
 
 type YearReviewViewProps = {
@@ -47,7 +48,8 @@ function ReadingCell({ marker, reading, status = true }: ReadingCellProps) {
   );
 }
 
-type MarkerNameProps = { marker: MarkerInfo; profileId: string };
+type ConflictMarker = NonNullable<YearReview["conflicts"]>[number];
+type MarkerNameProps = { marker: MarkerInfo | ConflictMarker; profileId: string };
 
 function MarkerName({ marker, profileId }: MarkerNameProps) {
   if ("from" in marker && typeof marker.from.value === "string") return <span>{marker.name}</span>;
@@ -144,6 +146,31 @@ function ChangeList({ items, profileId, status = true }: ChangeListProps) {
   );
 }
 
+function Conflicts({ review, profileId }: { review: YearReview; profileId: string }) {
+  const t = yearReviewMessages(useT());
+  return (
+    <ul data-card className="divide-y rounded-xl border bg-card">
+      {review.conflicts?.map((marker) => {
+        const { markerKey, days } = marker;
+        const disputed = review.moved.find(
+          (item) => item.markerKey === markerKey && item.direction === "improved",
+        );
+        return (
+          <li key={markerKey} className="space-y-2 px-4 py-3 break-inside-avoid">
+            <MarkerName marker={marker} profileId={profileId} />
+            {days.map(({ date, readings }) => (
+              <TrendConflict key={date} date={formatReviewDate(date)} readings={readings} />
+            ))}
+            {disputed && (
+              <Comparison item={disputed} start={disputed.from} status label={t.risk.annual} />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function YearReviewView({
   review,
   profileId,
@@ -153,7 +180,11 @@ export function YearReviewView({
 }: YearReviewViewProps) {
   const catalog = useT();
   const t = yearReviewMessages(catalog);
-  const { score, moved, stillAtRisk, measuredOnce } = review;
+  const trends = trendsMessages(catalog);
+  const { score, stillAtRisk, measuredOnce, conflicts } = review;
+  const hasConflict = Boolean(conflicts?.length);
+  const moved = countedMoves(review);
+  const intro = hasConflict ? trends.conflict : review.intro?.join(" ");
   const onceDates = new Set(measuredOnce.map(({ date }) => date));
   const onceDate = onceDates.size === 1 ? measuredOnce[0]?.date : undefined;
   const scoreText = (
@@ -164,11 +195,9 @@ export function YearReviewView({
   return (
     <div className="space-y-10 print:space-y-6">
       <div className="space-y-6">
-        {review.unchecked && (
-          <p>{uncheckedMessage(trendsMessages(catalog).watch, review.uncheckedCause)}</p>
-        )}
-        {review.intro ? (
-          <p className="max-w-measure text-lg text-pretty">{review.intro.join(" ")}</p>
+        {review.unchecked && <p>{uncheckedMessage(trends.watch, review.uncheckedCause)}</p>}
+        {intro !== undefined ? (
+          <p className="max-w-measure text-lg text-pretty">{intro}</p>
         ) : (
           <div className="space-y-2 print:hidden">
             <Button variant="outline" size="sm" disabled={writingIntro} onClick={onWriteIntro}>
@@ -191,7 +220,7 @@ export function YearReviewView({
           />
           <StatTile
             label={t.stats.moved}
-            value={movedCount(review).toLocaleString(getIntlTag())}
+            value={movedCount(review, moved).toLocaleString(getIntlTag())}
             className="px-3 py-2"
           />
         </dl>
@@ -203,7 +232,9 @@ export function YearReviewView({
         </Section>
       )}
 
-      {(!review.unchecked || stillAtRisk.length > 0) && (
+      {hasConflict && <Conflicts review={review} profileId={profileId} />}
+
+      {((!review.unchecked && !hasConflict) || stillAtRisk.length > 0) && (
         <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>
           {stillAtRisk.length > 0 ? (
             <ChangeList items={stillAtRisk} profileId={profileId} status={false} />

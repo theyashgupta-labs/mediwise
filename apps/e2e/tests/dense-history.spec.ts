@@ -892,6 +892,79 @@ test("the page warning fits a phone and prints once across a multi-page export",
 });
 
 for (const locale of ["en", "hi"] as const) {
+  test(`the ${locale} year review prints both ends of a disputed improvement`, async ({
+    isolatedPage: page,
+  }) => {
+    const hindi = locale === "hi";
+    if (hindi) {
+      await page.goto("/settings");
+      await page.getByTestId("language-select").click();
+      await page.getByTestId("language-option-hi").click();
+      await expect(page.locator("html")).toHaveAttribute("lang", "hi");
+    }
+    const from = "2025-01-10";
+    const to = "2025-03-10";
+    const glucose = { markerKey: "glucose_fasting", name: "Fasting glucose" };
+    const unit = "mg/dL";
+    const start = { date: from, value: 160, status: "risk" };
+    const end = { date: to, value: 105, status: "watch" };
+    const intro = "Fasting glucose moved from risk to watch status.";
+    const moved = { ...glucose, unit, precision: 0, direction: "improved", from: start, to: end };
+    await page.route(
+      (url) => url.port === String(apiPort) && url.pathname.endsWith("/year-review"),
+      async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: {
+            from,
+            to,
+            reportCount: 3,
+            labCount: 1,
+            score: { from: null, to: null },
+            intro: [intro],
+            moved: [moved],
+            stillAtRisk: [],
+            measuredOnce: [],
+            conflicts: [
+              {
+                ...glucose,
+                days: [
+                  {
+                    date: from,
+                    readings: [
+                      { reportId: "a", value: 90, unit, status: "optimal", labName: null },
+                      { reportId: "b", value: 160, unit, status: "risk", labName: null },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      },
+    );
+    await page.goto("/year-review");
+    const print = page.getByRole("button", { name: hindi ? "प्रिंट करें" : "Print" });
+    await expect(print).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    await expect(print).toBeHidden();
+    const conflict = page.getByRole("listitem").filter({ hasText: glucose.name });
+    const label = hindi ? "परस्पर विरोधी रीडिंग" : "Readings from this day do not agree";
+    await expect(conflict.getByText(label, { exact: true })).toBeVisible();
+    await expect(conflict.getByRole("link", { name: /90/ })).toBeVisible();
+    await expect(conflict.getByRole("link", { name: /160/ })).toBeVisible();
+    const comparison = conflict.getByRole("group");
+    await expect(comparison.getByText(/^160\s*mg\/dL$/)).toBeVisible();
+    await expect(comparison.getByText(/^105\s*mg\/dL$/)).toBeVisible();
+    const watch = hindi ? "ध्यान दें" : "Watch";
+    await expect(comparison.getByText(watch, { exact: true })).toBeVisible();
+    await expect(page.getByText(hindi ? "बेहतर स्थिति" : "Better status")).toHaveCount(0);
+    await expect(page.getByText(intro)).toHaveCount(0);
+  });
+}
+
+for (const locale of ["en", "hi"] as const) {
   test(`the doctor export in ${locale} keeps every marker row whole and the footer on each A4 and Letter page`, async ({
     isolatedPage: page,
   }) => {

@@ -138,3 +138,105 @@ test.each(["en", "hi"] as const)(
     expect(screen.getByText(t.stats.moved).nextElementSibling?.textContent).toBe("1");
   },
 );
+
+test.each(["en", "hi"] as const)(
+  "the %s review keeps a disputed comparison neutral and still counts worsening",
+  async (locale) => {
+    const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
+    const from = "2025-01-10";
+    const to = "2025-03-10";
+    const glucose = { markerKey: "glucose_fasting", name: "Fasting glucose", unit: "mg/dL" };
+    const heartRate = { markerKey: "heart_rate", name: "Heart rate", unit: "bpm" };
+    const clear = "Fasting glucose moved from risk to watch status.";
+    await renderInApp(
+      <RouterContextProvider router={router}>
+        <YearReviewView
+          review={{
+            from,
+            to,
+            reportCount: 3,
+            labCount: 1,
+            score: { from: null, to: null },
+            intro: [clear],
+            conflicts: [
+              {
+                markerKey: glucose.markerKey,
+                name: glucose.name,
+                days: [
+                  {
+                    date: from,
+                    readings: [
+                      { reportId: "a", value: 90, unit: "mg/dL", status: "optimal", labName: null },
+                      { reportId: "b", value: 160, unit: "mg/dL", status: "risk", labName: null },
+                    ],
+                  },
+                ],
+              },
+            ],
+            moved: [
+              {
+                ...glucose,
+                precision: 0,
+                direction: "improved",
+                from: { date: from, value: 160, status: "risk" },
+                to: { date: to, value: 105, status: "watch" },
+              },
+              {
+                ...heartRate,
+                precision: 0,
+                direction: "worsened",
+                from: { date: from, value: 72, status: "optimal" },
+                to: { date: to, value: 105, status: "watch" },
+              },
+            ],
+            stillAtRisk: [],
+            measuredOnce: [
+              {
+                markerKey: "ldl_cholesterol",
+                name: "LDL cholesterol",
+                precision: 0,
+                unit: "mg/dL",
+                date: to,
+                value: 190,
+                status: "risk",
+              },
+            ],
+          }}
+          profileId={selfProfile.id}
+          writingIntro={false}
+          introError={false}
+          onWriteIntro={vi.fn()}
+        />
+      </RouterContextProvider>,
+      { locale },
+    );
+
+    const { yearReview: t, trends, common } = messages[locale];
+    expect(screen.queryByText(clear)).toBeNull();
+    expect(screen.queryByText(t.risk.empty)).toBeNull();
+    expect(screen.queryByRole("button", { name: t.page.writeIntro })).toBeNull();
+    expect(screen.queryByText(trends.watch.title)).toBeNull();
+    expect(screen.getByText(t.stats.moved).nextElementSibling?.textContent).toBe("1");
+    const moved = within(screen.getByRole("region", { name: t.moved.title }));
+    expect(moved.getByText(heartRate.name)).toBeTruthy();
+    expect(moved.getByText(t.direction.worsened)).toBeTruthy();
+    expect(moved.queryByText(glucose.name)).toBeNull();
+    expect(screen.queryByText(t.direction.improved)).toBeNull();
+
+    const conflict = within(
+      screen.getByText(trends.conflict, { selector: "li span" }).closest("li")!,
+    );
+    const comparison = within(conflict.getByRole("group", { name: t.risk.annual }));
+    const period = t.period(formatReviewDate(from), formatReviewDate(to));
+    expect(comparison.getByText(period)).toBeTruthy();
+    expect(comparison.getByText("160")).toBeTruthy();
+    expect(comparison.getByText(common.status.risk)).toBeTruthy();
+    expect(comparison.getByText("105")).toBeTruthy();
+    expect(comparison.getByText(common.status.watch)).toBeTruthy();
+    expect(conflict.getByRole("link", { name: /90/ }).getAttribute("href")).toBe("/reports/a");
+    expect(conflict.getByRole("link", { name: /160/ }).getAttribute("href")).toBe("/reports/b");
+    const once = within(screen.getByRole("region", { name: t.once.titleOn(formatReviewDate(to)) }));
+    expect(once.getByText("190")).toBeTruthy();
+    expect(once.getByText(common.status.risk)).toBeTruthy();
+  },
+);

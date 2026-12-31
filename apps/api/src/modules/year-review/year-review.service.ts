@@ -17,7 +17,13 @@ import {
   stepCostCents,
   trackClaudeFailures,
 } from "../spend/index.js";
-import { listSeries, verdictChange, visitDate } from "../trends/index.js";
+import {
+  listSeries,
+  loadSeries,
+  verdictChange,
+  visitDate,
+  watchConflict,
+} from "../trends/index.js";
 import * as repo from "./year-review.repo.js";
 
 type Loaded = Awaited<ReturnType<typeof listSeries>>;
@@ -272,13 +278,19 @@ function reviewFacts(review: YearReview) {
   return lines.join("\n");
 }
 
-async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
+async function writeIntro(
+  facts: string,
+  keys: string[],
+  usage: StepUsage,
+  hasConflict: () => Promise<boolean>,
+) {
   const allowed = new Set(keys);
   const tool = introTool(keys);
   const factsBlock: Anthropic.TextBlockParam = { type: "text", text: facts };
   const ask = "Write the intro for this year in review with the write_intro tool.";
   const rejected: NarrativeProblem["rule"][] = [];
-  const result = await redraft(2, ask, async (text) => {
+  const result = await redraft<string[] | null>(2, ask, async (text) => {
+    if (text !== ask && (await hasConflict())) return { value: null };
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = introSchema.safeParse(input);
     let problems: NarrativeProblem[];
@@ -302,7 +314,7 @@ async function writeIntro(facts: string, keys: string[], usage: StepUsage) {
       feedback: `We rejected your previous write_intro call:\n${reasons.map((reason) => `- ${reason}`).join("\n")}\nCall it again and fix every problem.`,
     };
   });
-  if (result) return result;
+  if (result !== undefined) return result;
   log.warn("Year review intro rejected twice", rejected);
   return null;
 }
@@ -322,16 +334,50 @@ export async function currentYearReviewIntroHash(userId: string, profileId: stri
   return introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review));
 }
 
+function reviewConflicts(
+  series: Loaded["series"],
+  readings: Awaited<ReturnType<typeof loadSeries>>["readings"],
+  dates: Map<string, string>,
+) {
+  type Day = NonNullable<ReturnType<typeof watchConflict>>;
+  const byMarker = new Map<string, Day[]>();
+  if (!readings) return [];
+  for (const day of readings.values()) {
+    if (day.length < 2) continue;
+    const [first] = day;
+    const markerKey = first?.markerKey;
+    const date = first && dates.get(first.reportId);
+    if (!markerKey || !date) continue;
+    const conflict = watchConflict(readings, markerKey, date);
+    if (!conflict) continue;
+    const days = byMarker.get(markerKey) ?? [];
+    days.push(conflict);
+    byMarker.set(markerKey, days);
+  }
+  return series.flatMap(({ markerKey, name }) => {
+    const days = byMarker.get(markerKey);
+    if (!days) return [];
+    return [{ markerKey, name, days: days.sort((a, b) => a.date.localeCompare(b.date)) }];
+  });
+}
+
 async function loadReview(userId: string, profileId: string) {
-  const { reports, series } = await listSeries(userId, profileId);
+  const { reports, series, readings } = await loadSeries(userId, profileId, true);
   const review = buildYearReview(reports, series);
   if (!review) {
     throw new AppError(404, "A year in review needs two reports from one year");
   }
-  const reportIds = reports
-    .filter((report) => visitDate(report) >= review.from)
-    .map(({ id }) => id);
-  return { review, reportIds };
+  const dates = new Map(
+    reports
+      .map((report) => [report.id, visitDate(report)] as const)
+      .filter(([, date]) => date >= review.from),
+  );
+  const conflicts = reviewConflicts(series, readings, dates);
+  return {
+    review,
+    reportIds: [...dates.keys()],
+    presentation: conflicts.length ? { conflicts } : {},
+  };
 }
 
 /** Hash model, prompt and facts so changed inputs invalidate the intro. */
@@ -344,26 +390,25 @@ async function cachedIntro(profileId: string, review: YearReview, hash: string) 
 
 /** Home loads on every visit, so defer paid generation until explicitly requested. */
 export async function getYearReview(userId: string, profileId: string) {
-  const { review } = await loadReview(userId, profileId);
+  const { review, presentation } = await loadReview(userId, profileId);
   const hash = introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(review));
-  return { ...review, intro: await cachedIntro(profileId, review, hash) };
+  const intro = presentation.conflicts ? null : await cachedIntro(profileId, review, hash);
+  return { ...review, ...presentation, intro };
 }
 
 /** Cache rejected intros as null to avoid repeat charges, but leave over-budget fallbacks uncached for later generation. */
 export async function writeYearReviewIntro(userId: string, profileId: string) {
   const pendingSave = pendingRequest();
-  const { review: initial } = await loadReview(userId, profileId);
+  const { review: initial, presentation: preview } = await loadReview(userId, profileId);
   const model = env.ANTHROPIC_NARRATIVE_MODEL;
   const initialHash = introHash(model, reviewFacts(initial));
   const cached = await cachedIntro(profileId, initial, initialHash);
-  if (cached) return { ...initial, intro: cached };
+  if (cached) return { ...initial, ...preview, intro: preview.conflicts ? null : cached };
 
   return runPaidCall(userId, async () => {
-    const { review, reportIds } = await loadReview(userId, profileId);
+    const { review, reportIds, presentation } = await loadReview(userId, profileId);
     const facts = reviewFacts(review);
     const hash = introHash(model, facts);
-    const stored = await cachedIntro(profileId, review, hash);
-    if (stored) return { ...review, intro: stored };
     const pending = pendingSave<string[] | null>("intro", userId, profileId, hash, reportIds);
     async function save(sentences: string[] | null) {
       try {
@@ -379,6 +424,16 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
       return sentences;
     }
 
+    if (preview.conflicts || presentation.conflicts) {
+      if (pending.value === undefined) return { ...review, ...presentation, intro: null };
+      await save(pending.value);
+      const latest = await loadReview(userId, profileId);
+      return { ...latest.review, ...latest.presentation, intro: null };
+    }
+
+    const stored = await cachedIntro(profileId, review, hash);
+    if (stored) return { ...review, intro: stored };
+
     async function draft() {
       if (pending.value !== undefined) return save(pending.value);
       if (await isDraftLimited(userId)) return null;
@@ -387,9 +442,21 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
         ({ markerKey }) => markerKey,
       );
       const usage = stepUsage(model);
+      let reloadFailed = false;
       try {
-        const sentences = await trackClaudeFailures(userId, writeIntro(facts, keys, usage));
-        return await save(sentences);
+        const sentences = await trackClaudeFailures(
+          userId,
+          writeIntro(facts, keys, usage, () =>
+            loadReview(userId, profileId).then(
+              ({ presentation }) => Boolean(presentation.conflicts),
+              () => {
+                reloadFailed = true;
+                return true;
+              },
+            ),
+          ),
+        );
+        return reloadFailed ? null : await save(sentences);
       } catch (error) {
         log.warn("Year review intro failed", error);
         return null;
@@ -401,6 +468,9 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
 
     const sentences = await draft();
     const latest = await loadReview(userId, profileId);
+    if (latest.presentation.conflicts) {
+      return { ...latest.review, ...latest.presentation, intro: null };
+    }
     const latestHash = introHash(model, reviewFacts(latest.review));
     const members = new Set(reportIds);
     const unchanged =
