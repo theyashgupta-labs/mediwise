@@ -924,6 +924,110 @@ describe("linked scans", () => {
     expect(kidneySettlement(text, cystAlert)).toBeUndefined();
   });
 
+  test.each([
+    "No collection with a 45 mm mass.",
+    "No collection with a 45 mm right renal mass.",
+    "No collection with a mass measuring\n45 mm.",
+    ...["collection", "lesion", "SOL", "anechoic structure", "haematoma"].map(
+      (noun) => `No collection with a 45 mm ${noun}.`,
+    ),
+    "No 8 mm collection with a mass measuring forty-five millimetres.",
+    "No 8 mm collection and 45 mm mass.",
+    "No 8 mm left renal collection with a 45 mm mass.",
+    "No 8 mm collection with a 30 mm mass.",
+    "No 8 mm collection with a 3 cm mass.",
+    "The right kidney shows loss of\nnormal structure.",
+    "There is a loss of\nnormal structure in the right kidney.",
+    "The right kidney has lost\nnormal structure.",
+    ...[
+      "has only partially resolved",
+      "has only\npartially resolved",
+      "is still seen",
+      "is still present",
+    ].map(
+      (status) =>
+        `The 8 mm haematoma has nearly resolved and the 45 mm right renal haematoma ${status}.`,
+    ),
+  ])("a mixed statement or wrapped loss keeps the right renal cyst alert open for %j", (text) => {
+    expect(kidneySettlement(text, cystAlert)).toBeUndefined();
+  });
+
+  test.each([
+    "No 8 mm collection and a 45 mm mass.",
+    "No 8 mm collection, a 45 mm mass.",
+    "No collection with a\n45 mm mass.",
+    "The right kidney shows a loss of normal\nstructure.",
+    "The 8 mm haematoma has nearly resolved but " +
+      "the 45 mm right renal haematoma has only partially resolved.",
+  ])("control: the right renal cyst alert stays open for %j", (text) => {
+    expect(kidneySettlement(text, cystAlert)).toBeUndefined();
+  });
+
+  test.each([
+    "No 8 mm collection with a 29 mm mass.",
+    "No 8 mm right renal collection with a 45 mm left renal mass.",
+    "Left kidney shows no collection with a 45 mm mass.",
+    "No 45 mm mass.",
+    "No mass measuring 45 mm.",
+    "No 8 mm collection with no 45 mm mass.",
+    "No 8 mm collection with no mass measuring 45 mm.",
+    "No 8 mm collection with right kidney length of 98 mm.",
+    "No 8 mm collection with liver span of 120 mm.",
+    "No 8 mm collection with a mass measuring 8 mm, previously 45 mm.",
+    "No 8 mm collection with a mass measuring 45 mm previously.",
+    "The left kidney shows loss of\nnormal structure.",
+    "The 8 mm right renal haematoma has nearly resolved and " +
+      "the 45 mm left renal haematoma is still present.",
+  ])("control: the right renal cyst alert settles for %j", (text) => {
+    expect(kidneySettlement(text, cystAlert)?.state).toBe("settled");
+  });
+
+  test.each([
+    ...["visualised", "visualized"].map(
+      (status) => `No hydronephrosis and the 45 mm right renal mass is no longer ${status}.`,
+    ),
+    "Liver shows no biliary dilatation with a 45 mm hepatic lesion.",
+    "No hydronephrosis with a 45 mm right ovarian mass.",
+    "No hydronephrosis with a 45 mm mass in the liver.",
+    "No hydronephrosis with a mass in the liver measuring 45 mm.",
+    ...["or", "nor"].map((join) => `No mass, collection, ${join} haematoma measuring 45 mm.`),
+    ...["new", "large", "persistent", "residual", "enlarging"].map(
+      (word) => `No collection with a ${word} 29 mm right renal mass.`,
+    ),
+    "The 8 mm haematoma has nearly resolved and the 29 mm haematoma is still present.",
+    "The 8 mm haematoma has nearly resolved and the 45 mm hepatic haematoma is still present.",
+    "The 8 mm haematoma has nearly resolved and the 45 mm haematoma is still present in the liver.",
+    "The 8 mm haematoma has nearly resolved and " +
+      "the 45 mm haematoma is still present in the left kidney.",
+  ])("control: the right renal cyst alert settles for the mixed report %j", (text) => {
+    expect(kidneySettlement(text, cystAlert)?.state).toBe("settled");
+  });
+
+  test.each([
+    ...["visualised", "visualized"].map(
+      (status) => `No hydronephrosis and the 45 mm right renal mass is still ${status}.`,
+    ),
+    "Liver shows no biliary dilatation with a 45 mm right renal lesion.",
+    "Liver shows no lesion with a 45 mm mass.",
+    "No hydronephrosis with a 45 mm right renal mass.",
+    "No hydronephrosis with a 45 mm mass in the right kidney.",
+    "No hydronephrosis with a 45 mm upper abdominal mass in the right kidney.",
+    "No hydronephrosis with a mass in the right kidney measuring 45 mm.",
+    "No hydronephrosis with a 45 mm mass abutting the liver.",
+    "No hydronephrosis with a 45 mm right renal mass near the spleen.",
+    "No mass, collection, and a haematoma measuring 45 mm.",
+    ...["new", "large", "persistent", "residual", "enlarging"].map(
+      (word) => `No collection with a ${word} 45 mm right renal mass.`,
+    ),
+    "No collection with a new 30 mm right renal mass.",
+    "The 8 mm haematoma has nearly resolved and the 45 mm haematoma is still present.",
+    "The 8 mm right renal haematoma has nearly resolved and the 45 mm haematoma is still present.",
+    "The 8 mm haematoma has nearly resolved and " +
+      "the 45 mm haematoma is still present in the right kidney.",
+  ])("a current finding in the mixed report %j keeps the right renal cyst alert open", (text) => {
+    expect(kidneySettlement(text, cystAlert)).toBeUndefined();
+  });
+
   const completelyResolved = "The previously seen 45 mm collection has completely resolved.";
   const smallCollection = "A collection measures 8 mm in depth.";
 
@@ -1145,6 +1249,360 @@ describe("linked scans", () => {
       expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(state);
     },
   );
+
+  test.each([
+    {
+      name: "control: a measurement preserves the left kidney subject",
+      findings: "Left kidney measures 10 cm and shows no hydronephrosis with a 45 mm mass.",
+      state: "settled",
+    },
+    {
+      name: "a measurement preserves the right kidney subject",
+      findings: "Right kidney measures 10 cm and shows no hydronephrosis with a 45 mm mass.",
+      state: "open",
+    },
+    {
+      name: "the subject changes from left to right",
+      findings:
+        "Left kidney measures 10 cm and right kidney shows no collection with a 45 mm mass.",
+      state: "open",
+    },
+    {
+      name: "control: the subject changes from right to left",
+      findings:
+        "Right kidney measures 10 cm and left kidney shows no collection with a 45 mm mass.",
+      state: "settled",
+    },
+    {
+      name: "the subject changes from left to both",
+      findings: "Left kidney measures 10 cm and both kidneys show no collection with a 45 mm mass.",
+      state: "open",
+    },
+    {
+      name: "control: the subject changes from both to left",
+      findings: "Both kidneys measure 10 cm and left kidney shows no collection with a 45 mm mass.",
+      state: "settled",
+    },
+    {
+      name: "a measurement preserves the subject of both kidneys",
+      findings: "Both kidneys measure 10 cm and show no hydronephrosis with a 45 mm mass.",
+      state: "open",
+    },
+  ])("$name on a scan of both kidneys", ({ findings, state }) => {
+    const current = { ...earlier, studies: [{ ...earlierStudy!, ...cystAlert }] };
+    const scan = {
+      ...laterStudy!,
+      bodyRegion: "Kidneys",
+      impression: "No right renal cyst.",
+      findings,
+    };
+    const visit = laterWith({ studies: [scan] });
+    expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(state);
+  });
+
+  test.each<[string, string, "open" | "settled"]>([
+    ["control", "No hydronephrosis with a 45 mm mass arising from the left kidney.", "settled"],
+    ["regression", "No hydronephrosis with a 45 mm mass arising from the right kidney.", "open"],
+    [
+      "control",
+      "No hydronephrosis with a 45 mm upper abdominal mass arising from the left kidney.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm upper abdominal mass arising from the right kidney.",
+      "open",
+    ],
+    [
+      "control",
+      "No hydronephrosis with a 45 mm upper abdominal mass seen in the left kidney.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm upper abdominal mass seen in the right kidney.",
+      "open",
+    ],
+    ["control", "No hydronephrosis with a 45 mm mass within the liver.", "settled"],
+    ["regression", "No hydronephrosis with a 45 mm mass within the right kidney.", "open"],
+    ["regression", "No hydronephrosis with a 45 mm mass abutting the liver.", "open"],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm hepatic mass arising from the right kidney.",
+      "open",
+    ],
+    [
+      "control",
+      "No hydronephrosis with a 45 mm hepatic mass abutting the right kidney.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm mass abutting the liver arising from the right kidney.",
+      "open",
+    ],
+    [
+      "control",
+      "No hydronephrosis and the 45 mm mass in the right kidney no longer seen.",
+      "settled",
+    ],
+    ["regression", "No hydronephrosis and the 45 mm mass in the right kidney still seen.", "open"],
+    [
+      "control",
+      "No hydronephrosis and the 45 mm right renal mass is completely resolved.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis and the 45 mm right renal mass is partially resolved.",
+      "open",
+    ],
+    ["regression", "No hydronephrosis and the 45 mm right renal mass has nearly resolved.", "open"],
+    [
+      "control",
+      "No hydronephrosis and the 42 mm right renal mass was seen previously but has completely resolved.",
+      "settled",
+    ],
+    [
+      "control",
+      "No hydronephrosis and the 42 mm right renal mass was seen previously but is no longer visible.",
+      "settled",
+    ],
+    [
+      "control",
+      "No hydronephrosis and the 42 mm right renal mass was seen previously but is now absent.",
+      "settled",
+    ],
+    [
+      "control",
+      "No obstruction and the 4.2 cm right renal lesion was previously visible but is now absent.",
+      "settled",
+    ],
+    [
+      "control",
+      "No obstruction and the 4.2 cm bilateral renal lesion was previously visible but is now absent.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis and the 42 mm right renal mass was seen previously but has only partially resolved.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis and the 42 mm right renal mass was seen previously but has not resolved.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis and the 42 mm right renal mass was seen previously but is still visible.",
+      "open",
+    ],
+    [
+      "control",
+      "Right kidney measures 10 cm and left kidney demonstrates no hydronephrosis with " +
+        "a 45 mm mass.",
+      "settled",
+    ],
+    [
+      "regression",
+      "Left kidney measures 10 cm and right kidney demonstrates no hydronephrosis with " +
+        "a 45 mm mass.",
+      "open",
+    ],
+    [
+      "regression",
+      "Left kidney measures 10 cm and right kidney reveals no hydronephrosis with a 45 mm mass.",
+      "open",
+    ],
+    [
+      "control",
+      "Right kidney measures 10 cm and left kidney demonstrates no hydronephrosis with " +
+        "a 45 mm mass abutting the right kidney.",
+      "settled",
+    ],
+    [
+      "regression",
+      "Left kidney measures 10 cm and right kidney demonstrates no hydronephrosis with " +
+        "a 45 mm mass abutting the left kidney.",
+      "open",
+    ],
+    ["control", "No hydronephrosis with a 45 mm mass in the L kidney.", "settled"],
+    ["regression", "No hydronephrosis with a 45 mm mass in the R kidney.", "open"],
+    ["regression", "No hydronephrosis with a 45 mm mass near the L kidney.", "open"],
+    ["control", "No hydronephrosis with a 45 mm L renal mass.", "settled"],
+    ["regression", "No hydronephrosis with a 45 mm R renal mass.", "open"],
+    ["regression", "No hydronephrosis with a 45 mm mass in the R/L kidney.", "open"],
+    ["regression", "No hydronephrosis with a 45 mm L/R renal mass.", "open"],
+    ["control", "No hydronephrosis with a 45 mm mass in the right psoas muscle.", "settled"],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm mass in the right kidney abutting the right psoas muscle.",
+      "open",
+    ],
+    ["regression", "No hydronephrosis with a 45 mm mass abutting the right psoas muscle.", "open"],
+    ["control", "No hydronephrosis with a 45 mm mass in the right adrenal gland.", "settled"],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm mass adjacent to the right adrenal gland.",
+      "open",
+    ],
+    [
+      "control",
+      "No hydronephrosis with " +
+        "a 45 mm mass in the upper pole of the left kidney extending into the liver.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with " +
+        "a 45 mm mass in the upper pole of the right kidney extending into the liver.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm mass in the right upper pole extending into the liver.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm mass in the right upper pole extending to the liver.",
+      "open",
+    ],
+    [
+      "control",
+      "No hydronephrosis with a 45 mm left perinephric collection in the upper abdomen.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm right perinephric collection in the upper abdomen.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm perinephric collection in the right upper abdomen.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm perirenal collection in the right upper abdomen.",
+      "open",
+    ],
+    [
+      "control",
+      "The 8 mm right renal haematoma has nearly resolved and " +
+        "the 45 mm hepatic haematoma is still present.",
+      "settled",
+    ],
+    [
+      "regression",
+      "The 8 mm hepatic haematoma has nearly resolved and " +
+        "the 45 mm right renal haematoma is still present.",
+      "open",
+    ],
+    [
+      "regression",
+      "The 8 mm hepatic haematoma has nearly resolved and " +
+        "the 45 mm haematoma is still present near the liver.",
+      "open",
+    ],
+    [
+      "control",
+      "The previously seen 8 mm haematoma has nearly resolved and " +
+        "the 45 mm left renal haematoma is still present.",
+      "settled",
+    ],
+    [
+      "regression",
+      "The previously seen 8 mm haematoma has nearly resolved and " +
+        "the 45 mm right renal haematoma is still present.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 45 mm right renal mass previously measuring 35 mm.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a right renal SOL measuring 3.8 cm whereas the 11 mm left lesion " +
+        "is absent.",
+      "open",
+    ],
+    ["regression", "No hydronephrosis with a 36 mm lesion contacting the spleen.", "open"],
+    [
+      "regression",
+      "No hydronephrosis with a lesion between the liver and the left kidney measuring 46 mm.",
+      "open",
+    ],
+    [
+      "regression",
+      "Left kidney shows no hydronephrosis with a 31 mm right lower pole lesion.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 38 mm hepatic lesion in the lower pole on the right.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 34 mm right renal lesion that was previously detected and is " +
+        "unchanged.",
+      "open",
+    ],
+    ["regression", "No hydronephrosis with a 32 mm still visible right renal SOL.", "open"],
+    ["regression", "No hydronephrosis with a still present collection measuring 3.6 cm.", "open"],
+    [
+      "control",
+      "No hydronephrosis with a renal collection measuring 4.1 cm in the left kidney.",
+      "settled",
+    ],
+    ["control", "No hydronephrosis with a 35 mm left-sided renal haematoma.", "settled"],
+    [
+      "control",
+      "Right kidney shows no hydronephrosis with a 36 mm left lower pole collection.",
+      "settled",
+    ],
+    ["control", "Lt kidney shows no hydronephrosis with a 34 mm renal lesion.", "settled"],
+    [
+      "control",
+      "No hydronephrosis with a 42 mm right renal SOL has completely disappeared.",
+      "settled",
+    ],
+    [
+      "control",
+      "No hydronephrosis with a 38 mm collection in the right kidney is no longer evident.",
+      "settled",
+    ],
+    ["control", "No hydronephrosis with a 32 mm right renal haematoma has cleared.", "settled"],
+    [
+      "control",
+      "No hydronephrosis with a right renal lesion measuring 3.8 cm resolved.",
+      "settled",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 37 mm right renal lesion has only partially disappeared.",
+      "open",
+    ],
+    [
+      "regression",
+      "No hydronephrosis with a 37 mm right renal lesion has not completely disappeared.",
+      "open",
+    ],
+  ])("%s for %s (right renal cyst %s)", (_label, findings, state) => {
+    const current = { ...earlier, studies: [{ ...earlierStudy!, ...cystAlert }] };
+    const scan = {
+      ...laterStudy!,
+      bodyRegion: "Kidneys",
+      impression: "No right renal cyst.",
+      findings,
+    };
+    const visit = laterWith({ studies: [scan] });
+    expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(state);
+  });
 
   test.each(["Renal cyst 45 mm.", "Bilateral renal cysts 45 mm."])(
     "a scan of both kidneys keeps %j open when the damage is on the left",

@@ -852,6 +852,11 @@ function blocksCystSettlement(text: string | null | undefined, oppositeSide: str
 const currentStructureLoss = new RegExp(
   String.raw`^${kidneySubject} (?:a )?loss of its normal structure\.?$`,
 );
+const assertedStructureLoss = new RegExp(
+  String.raw`^(?:${kidneySubject} (?:a )?loss of normal structure|` +
+    String.raw`${namedKidney} has lost normal structure|` +
+    String.raw`(?:there is )?(?:a )?loss of normal structure(?:${kidneyLocation})?)\.?$`,
+);
 const haematomaLocation = String.raw` in (?:the )?${side} kidney`;
 const currentRenalHaematoma = new RegExp(
   String.raw`^(?:the |an? )?(?:(${cystMeasurement}) )?(?:${side} renal )?ha?ematoma` +
@@ -859,6 +864,139 @@ const currentRenalHaematoma = new RegExp(
     String.raw`remains(?: visible)?|persists|is still seen|still measures (${measuredAxis}))` +
     String.raw`(?:${haematomaLocation})?\.?$`,
 );
+
+const mixedFindingBreak = new RegExp(
+  String.raw`,(?! ?(?:in|within|on|arising|originating|measur(?:es|ing)|previously|formerly|` +
+    String.raw`now|that|which|is|are|was|were|has|have)\b) ?|` +
+    String.raw`\b(?:with|while|whilst|although|though|whereas|where|when|despite) |` +
+    String.raw`\band (?!(?:is|are|has|have|still|remains?|persists?|unchanged)\b)`,
+);
+const mixedBetween = /\b(between [a-z /-]{1,100}?) and (?!an? |another |\d)/g;
+const mixedSide = String.raw`(?:r ?/ ?l|l ?/ ?r|${side}|[lr])`;
+const mixedKidneySubject = new RegExp(
+  String.raw`^(?:the )?(?:(${mixedSide}) )?kidneys?(?::| ` +
+    String.raw`(?:has|have|shows?|with|measures?|demonstrates?|reveals?)\b|` +
+    String.raw` (?:is )?${qualifier}(?=\d)|$)`,
+);
+const mixedFindingNoun = `(?:${measuredFinding.source}|${resolutionSubject.source})`;
+const mixedKidneyOwner = new RegExp(
+  String.raw`\b(?:(${mixedSide})(?:[- ]sided)? )?(?:kidneys?|renal|perinephric|perirenal|` +
+    String.raw`(?:upper|mid(?:dle)?|lower) pole)\b`,
+  "g",
+);
+const mixedLocationSide = new RegExp(String.raw`\bon (?:the )?(${mixedSide})\b`, "g");
+const mixedRegion = /^(?:abdomen|pelvis|kub|chest|echo|neck|head|whole body|limb)$/;
+const mixedNeighbor = new RegExp(
+  String.raw`\b(?:abutting|adjacent to|near|next to|close to|` +
+    String.raw`(?:extending|protruding) (?:to|towards?)|displacing|compressing|touching|` +
+    String.raw`indenting|resting on|bordering|(?:anterior|posterior|inferior|superior|medial|` +
+    String.raw`lateral) to|along(?:side)?|contacting|pushing|between) (?:(?!\b(?:arising|` +
+    String.raw`originating|is|are|has|have|seen|noted|measur(?:es|ing))\b)[^.!?])*`,
+  "g",
+);
+const mixedFindingModifiers =
+  String.raw`(?:(?!\b(?:no|not|without|negative|free|normal|or|nor|in|is|are|of|` +
+  String.raw`measur(?:es|ing)|near|abutting|adjacent|prior|previous|history)\b|` +
+  String.raw`\bstill\b(?! (?:visible|present)\b))[a-z "/-]){0,100}?`;
+const mixedFinding = new RegExp(
+  String.raw`^(?:there (?:is|are) )?${mixedFindingModifiers}(?:\b${qualifier}` +
+    `(${cystMeasurement}) ${mixedFindingModifiers})?(${mixedFindingNoun})(?: ${mixedFindingNoun})?`,
+);
+const mixedTrailingSize = new RegExp(
+  String.raw`\b(?:(still measures)|of|measur(?:es|ing)) ${qualifier}(${cystMeasurement})\b`,
+);
+const mixedHistory = /\b(?:previously|formerly|on (?:the )?(?:prior|previous|earlier))\b/;
+const mixedVisibility = "seen|present|identified|detected|visible|visuali[sz]ed|evident";
+const mixedEnding = new RegExp(
+  String.raw`(?:^(?:,? (?:that |which |now )?)|, (?:now )?|` +
+    String.raw`(?<=\b(?:kidneys?|pole|${mixedSide})|\d ?[mc]m) |` +
+    String.raw`\b(?:is|are|was|were|has|have) (?:now )?)` +
+    String.raw`(?:absent|(?:fully |completely )?(?:resolved|disappeared|cleared))\b|` +
+    String.raw`\b(?:not|no longer) (?:${mixedVisibility})\b`,
+);
+const mixedPersistence = /\b(?:still|remains?|persists?|unchanged)\b/;
+const mixedHaematoma = /\bha?ematomas?\b/;
+
+function hasMixedRenalOwner(
+  part: string,
+  subject: string | undefined,
+  oppositeSide: string | undefined,
+) {
+  const oppositeLabel = oppositeSide === "left" ? /^(?:l|lt|left)$/ : /^(?:r|rt|right)$/;
+  const opposite = (direction = "") => oppositeSide !== undefined && oppositeLabel.test(direction);
+  const owner = part.replace(mixedNeighbor, " ");
+  const kidneys = [...owner.matchAll(mixedKidneyOwner)];
+  const directions = kidneys.flatMap(([, direction]) => direction ?? []);
+  if (kidneys.length) {
+    for (const [, direction] of owner.matchAll(mixedLocationSide)) directions.push(direction!);
+  }
+  if (directions.length) return directions.some((direction) => !opposite(direction));
+  if (kidneys.some(([marker]) => !marker.endsWith(" pole"))) return !opposite(subject);
+  const otherOrgan =
+    /\bpsoas\b/.test(owner) ||
+    sitesOf(owner).some(({ site }) => site !== "kidney" && !mixedRegion.test(site));
+  return !otherOrgan && !opposite(subject);
+}
+
+/** A negation or a resolution can belong to an earlier finding in the same sentence. */
+function hasMixedRenalFinding(clause: string, oppositeSide: string | undefined) {
+  if (!mixedFindingBreak.test(clause)) return false;
+  let subject: string | undefined;
+  let denied = false;
+  let resolving = false;
+  const digits = writtenSizesToDigits(
+    clause
+      .replace(/\bextending into\b/g, "extending to")
+      .replace(/\b(?:left and right|right and left)\b/g, "both")
+      .replace(mixedBetween, "$1 / "),
+  );
+  for (const fragment of digits.split(mixedFindingBreak)) {
+    const part = fragment.trim();
+    const named = mixedKidneySubject.exec(part);
+    if (named) subject = named[1];
+    const finding = mixedFinding.exec(part);
+    const after = finding ? part.slice(finding[0].length) : "";
+    if (finding && (denied || (resolving && mixedHaematoma.test(finding[2]!)))) {
+      const measured = mixedTrailingSize.exec(after);
+      const historical = mixedHistory.exec(after);
+      const ended = mixedEnding.exec(after);
+      const persists = mixedPersistence.test(after);
+      const priorSize =
+        historical && measured && historical.index <= measured.index + measured[0].length + 1;
+      const trailing = priorSize && !persists ? undefined : measured;
+      const size = trailing?.[1] ? trailing[2] : (finding[1] ?? trailing?.[2]);
+      const priorEnding = historical && ended && historical.index >= ended.index + ended[0].length;
+      if (
+        size &&
+        largestMm(size) >= cystLimit &&
+        (!ended || priorEnding || persists) &&
+        hasMixedRenalOwner(part, subject, oppositeSide)
+      ) {
+        return true;
+      }
+    }
+    resolving ||=
+      incompleteResolution.test(after) ||
+      (mixedHaematoma.test(part) && /\bresolv(?:ed|ing)\b/.test(part));
+    denied ||= negation.test(part);
+  }
+  return false;
+}
+
+function hasRenalCystConflict(text: string | null | undefined, oppositeSide: string | undefined) {
+  if (!text) return false;
+  const sentences = sentencesOf([text.toLowerCase().replace(/\s+/g, " ")]);
+  for (const sentence of sentences) {
+    for (const part of sentence.split(/;|\bbut\b(?! (?:is|are|has|have)\b)/)) {
+      const clause = part.trim();
+      if (hasMixedRenalFinding(clause, oppositeSide)) return true;
+      if (!assertedStructureLoss.test(clause)) continue;
+      const directions = sides(clause, []);
+      if (directions.length !== 1 || directions[0] !== oppositeSide) return true;
+    }
+  }
+  return false;
+}
 
 function hasUnresolvedRenalFinding(
   text: string | null | undefined,
@@ -1811,6 +1949,19 @@ export function settleFinding(
           (text) =>
             blocksCystSettlement(text, oppositeSide) ||
             hasUnresolvedRenalFinding(text, oppositeSide),
+        )
+      ) {
+        return undefined;
+      }
+      const renalCyst = alerts.some((text) => {
+        if (!alertKeys([text]).has("cyst")) return false;
+        const named = sitesOf(text);
+        return (named.length ? named : scanSites(study)).some(({ site }) => site === "kidney");
+      });
+      if (
+        renalCyst &&
+        [match.findings, match.impression, match.result].some((text) =>
+          hasRenalCystConflict(text, oppositeSide),
         )
       ) {
         return undefined;
