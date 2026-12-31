@@ -1119,6 +1119,69 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
     },
   );
 
+  test.each([false, true])("affected rows show one localized dispute note %s", async (disputed) => {
+    const note =
+      locale === "en"
+        ? "One or more markers have conflicting same-day readings."
+        : "एक या ज़्यादा मार्करों की एक ही दिन की रीडिंग अलग हैं।";
+    overviewNetwork({
+      ...overview,
+      suggestions: overview.suggestions.map((suggestion) =>
+        disputed && suggestion.markers.length ? { ...suggestion, disputed: true } : suggestion,
+      ),
+      patterns: overview.patterns.map((pattern) =>
+        disputed && pattern.change !== "cleared" ? { ...pattern, disputed: true } : pattern,
+      ),
+    });
+    await renderApp("/", { locale });
+    await screen.findByRole("region", { name: t.dashboard.nextSteps });
+
+    const rows = [
+      [t.dashboard.doctor.title, "suggestion-doctor_soon"],
+      [t.dashboard.patterns.title, "pattern-row"],
+      [t.dashboard.habits.habits, "suggestion-habit"],
+      [t.dashboard.retest.title, "retest-row-vitamin_b12"],
+    ];
+    for (const [name, id] of rows) {
+      await userEvent.click(tab(name!));
+      const panel = within(screen.getByRole("tabpanel"));
+      const row = panel.getAllByTestId(id!)[0]!;
+      expect(within(row).queryAllByText(note)).toHaveLength(disputed ? 1 : 0);
+      expect(panel.queryAllByText(note)).toHaveLength(disputed ? 1 : 0);
+    }
+    expect(within(screen.getByTestId("retest-row-hba1c")).queryByText(note)).toBeNull();
+  });
+
+  test("a disputed urgent potassium row shows one note beside a study alert", async () => {
+    const title = "Show your potassium result to your doctor today";
+    const potassium = {
+      markerKey: "potassium",
+      name: "Potassium",
+      value: 6.8,
+      unit: "mmol/L",
+      reportId,
+    };
+    overviewNetwork({
+      ...overview,
+      suggestions: [
+        {
+          ...suggestion("doctor_now", 0, title, [potassium]),
+          markerKeys: ["potassium"],
+          disputed: true,
+        },
+        ...overview.suggestions,
+      ],
+    });
+    await renderApp("/", { locale });
+
+    const panel = within(await screen.findByRole("tabpanel"));
+    const [markerRow, studyRow] = panel.getAllByTestId("suggestion-doctor_now");
+    expect(within(markerRow!).getByText(title)).toBeTruthy();
+    expect(within(markerRow!).getAllByText(t.dashboard.disputedReadings)).toHaveLength(1);
+    expect(within(studyRow!).getByText("Your ultrasound report needs a doctor.")).toBeTruthy();
+    expect(within(studyRow!).queryByText(t.dashboard.disputedReadings)).toBeNull();
+  });
+
   test("a disputed B12 supplement keeps the doctor question and self-start warning", async () => {
     const supplement = overview.suggestions.find(({ kind }) => kind === "supplement_ask")!;
     const date = "2026-06-11";
@@ -1128,7 +1191,7 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
         : "Ask your doctor if a supplement is right for you. Do not start one on your own.";
     overviewNetwork({
       ...overview,
-      suggestions: [{ ...supplement, date, next }],
+      suggestions: [{ ...supplement, date, next, disputed: true }],
       conflicts: {
         markers: [{ markerKey: "vitamin_b12", name: "Vitamin B12", date }],
         clearedPatterns: [],
@@ -1144,6 +1207,7 @@ describe.each(["en", "hi"] as const)("the health overview on Home in %s", (local
     expect(row.getByText(next)).toBeTruthy();
     expect(row.queryByText(supplement.title)).toBeNull();
     expect(row.queryByText(supplement.why)).toBeNull();
+    expect(row.queryByText(t.dashboard.disputedReadings)).toBeNull();
   });
 
   test("habits, questions and retests each open in their tab, and a retest keeps its calendar button", async () => {

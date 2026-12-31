@@ -47,6 +47,19 @@ describe("mergeRetests", () => {
     ]);
   });
 
+  test("only the proposed retest carries its dispute flag", () => {
+    const rows = mergeRetests(
+      [
+        { markerKey: "ferritin", name: "Ferritin", dueOn: "2027-03-01", measuredOn: "2026-03-01" },
+        { markerKey: "hba1c", name: "HbA1c", dueOn: "2027-01-01", measuredOn: "2026-08-01" },
+      ],
+      [{ ...proposed("ferritin", "2026-11-20", "2026-10-01"), disputed: true }],
+      today,
+    );
+    expect(rows).toMatchObject([{ markerKey: "ferritin", disputed: true }, { markerKey: "hba1c" }]);
+    expect(rows[1]).not.toHaveProperty("disputed");
+  });
+
   test("a scheduled date of a marker measured in the last 30 days drops out, a proposed one stays", () => {
     const rows = mergeRetests(
       [{ markerKey: "hba1c", name: "HbA1c", dueOn: "2027-01-01", measuredOn: "2026-10-05" }],

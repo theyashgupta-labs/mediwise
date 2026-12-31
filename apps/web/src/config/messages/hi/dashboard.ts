@@ -95,6 +95,7 @@ export const dashboard: Messages["dashboard"] = {
   },
   trendsLink: review("ट्रेंड खोलें"),
   nextSteps: review("अगले कदम"),
+  disputedReadings: review("एक या ज़्यादा मार्करों की एक ही दिन की रीडिंग अलग हैं।"),
   more: "और",
   doctor: {
     title: review("डॉक्टर से मिलें"),

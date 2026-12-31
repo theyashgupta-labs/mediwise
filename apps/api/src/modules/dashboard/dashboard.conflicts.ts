@@ -20,16 +20,18 @@ export function dashboardConflicts(visits: AttentionVisit[], readings: ConflictR
   const days = readingsByDay(dates, readings);
   const markers = new Map<string, { markerKey: string; name: string; date: string }>();
 
-  function add(markerKey: string, unit: string | null | undefined, date: string) {
-    const key = `${markerKey}:${date}`;
-    const day = days.get(key);
+  function has(markerKey: string, unit: string | null | undefined, date: string) {
+    const day = days.get(`${markerKey}:${date}`);
     const entry = catalogWithStudiesByKey.get(markerKey);
     if (!day || day.length < 2 || !entry) return false;
     const conflict = dayConflict(entry, day);
-    if (!conflict.some(({ row }) => unit === undefined || sameScale(entry, row.unit, unit))) {
-      return false;
-    }
-    markers.set(key, { markerKey, name: entry.name, date });
+    return conflict.some(({ row }) => unit === undefined || sameScale(entry, row.unit, unit));
+  }
+
+  function add(markerKey: string, unit: string | null | undefined, date: string) {
+    if (!has(markerKey, unit, date)) return false;
+    const { name } = catalogWithStudiesByKey.get(markerKey)!;
+    markers.set(`${markerKey}:${date}`, { markerKey, name, date });
     return true;
   }
 
@@ -50,5 +52,5 @@ export function dashboardConflicts(visits: AttentionVisit[], readings: ConflictR
     if (date > (series.get(markerKey)?.at(-1)?.date ?? "")) add(markerKey, undefined, date);
   }
 
-  return { add, dates, markers };
+  return { add, has, dates, markers };
 }

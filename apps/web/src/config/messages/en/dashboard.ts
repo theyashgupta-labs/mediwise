@@ -80,6 +80,7 @@ export const dashboard = {
   },
   trendsLink: "Open trends",
   nextSteps: "Next steps",
+  disputedReadings: "One or more markers have conflicting same-day readings.",
   more: "More",
   doctor: {
     title: "See a doctor",

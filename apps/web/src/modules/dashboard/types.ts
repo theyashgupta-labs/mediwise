@@ -10,4 +10,4 @@ export type FamilyMember = InferResponseType<typeof api.dashboard.family.$get, 2
 export type RetestDate = Dashboard["retests"][number];
 export type Suggestion = Dashboard["suggestions"][number];
 export type PatternTrend = Dashboard["patterns"][number];
-export type RetestRow = RetestDate & { why?: string };
+export type RetestRow = RetestDate & { why?: string; disputed?: boolean };
