@@ -229,18 +229,19 @@ const fluidLabel =
 const bloodOrUrine =
   /\b(?:blood|cbc|cbp|serum|plasma|ha?emogram|[av]bg|urine|urinary|urinalysis)\b/;
 
-function knownFluid({ panel = "", rawName }: EngineValue, { name, aliases }: Assessed["entry"]) {
+function knownFluid({ panel, rawName }: EngineValue, { name, aliases }: Assessed["entry"]) {
   const label = (text: string) => labelWords(text).replace(/\bc s f\b/g, "csf");
-  const heading = label(panel);
-  if (fluidLabel.test(heading)) return true;
+  const heading = label(panel ?? "");
   if (bloodOrUrine.test(heading)) return false;
   const raw = label(rawName);
   return [name, ...aliases]
     .map(labelWords)
     .some(
       (alias) =>
-        (raw.startsWith(alias + " ") && fluidLabel.test(raw.slice(alias.length + 1))) ||
-        (raw.endsWith(" " + alias) && fluidLabel.test(raw.slice(0, -alias.length - 1))),
+        !bloodOrUrine.test(alias) &&
+        ((raw === alias && fluidLabel.test(heading)) ||
+          (raw.startsWith(alias + " ") && fluidLabel.test(raw.slice(alias.length + 1))) ||
+          (raw.endsWith(" " + alias) && fluidLabel.test(raw.slice(0, -alias.length - 1)))),
     );
 }
 
@@ -472,22 +473,17 @@ function assessReportLabs(input: EngineInput) {
   if (!selected || !knownFluid(input.values[selected.index]!, selected.entry)) return main;
 
   const omitted = new Set<number>();
-  let hasBlood = false;
-  for (const rowInfo of [...main.normalised, ...main.repeats]) {
-    if (!isHemoglobin(rowInfo)) continue;
-    const { entry, index, canonical } = rowInfo;
-    const row = input.values[index]!;
-    if (knownFluid(row, entry)) omitted.add(index);
-    else
-      hasBlood ||=
-        canonical && !!row.panel?.trim() && Number.isFinite(row.value) && canTakeOver(row, row);
+  for (const { entry, index } of [...main.normalised, ...main.repeats]) {
+    if (entry.key === "hemoglobin" && knownFluid(input.values[index]!, entry)) omitted.add(index);
   }
-  if (!hasBlood) return main;
   const filtered = assessLabs(input, omitted);
   const position = filtered.normalised.findIndex(isHemoglobin);
+  const replacement = filtered.normalised[position];
   const status = filtered.assessed[position]?.result.status;
-  if (!status || status === "unknown") return main;
-  filtered.promotedPrints.set("hemoglobin", filtered.normalised[position]!.index);
+  if (!replacement?.canonical || !status || status === "unknown") return main;
+  const row = input.values[replacement.index]!;
+  if (!row.panel?.trim() || !Number.isFinite(row.value) || !canTakeOver(row, row)) return main;
+  filtered.promotedPrints.set("hemoglobin", replacement.index);
   return filtered;
 }
 
