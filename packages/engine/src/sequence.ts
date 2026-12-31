@@ -710,8 +710,7 @@ const normalKidneyStructure = new RegExp(
   String.raw`^(?:the )?(?:${side} )?kidney (?:with|of) normal structure measures ${qualifier}${cystMeasurement}\.?$`,
 );
 const sizedStructure = String.raw`\bstructures? (?:of|measures) ${qualifier}${cystMeasurement}\b`;
-const sizedCollection =
-  String.raw`\banechoic collections? measuring ${qualifier}${cystMeasurement}\b`;
+const sizedCollection = String.raw`\banechoic collections? measuring ${qualifier}${cystMeasurement}\b`;
 const sizedGuardFinding = String.raw`(?:anechoic )?${sizedStructure}|${sizedCollection}`;
 const structureSizes = new RegExp(sizedStructure, "g");
 const wrappedFindingSizes = new RegExp(sizedGuardFinding, "g");
@@ -735,8 +734,7 @@ const kidneyLocation = String.raw`(?: is(?: seen)?)? in (?:the )?${side} kidney`
 const singleFinding =
   String.raw`(?:(?:the|an?) )?(?:previously seen )?(?:${cystMeasurement} )?` +
   String.raw`(?:${side} )?(?:renal )?(?:anechoic )?${resolutionSubject.source}`;
-const findingDescription =
-  String.raw`${singleFinding}(?: (?:of|measuring) ${qualifier}${cystMeasurement})?`;
+const findingDescription = String.raw`${singleFinding}(?: (?:of|measuring) ${qualifier}${cystMeasurement})?`;
 const damageDescription = String.raw`(?:${findingDescription} with )?${damagedStructure.source}`;
 const historicalDamage = new RegExp(
   String.raw`^history of ${damageDescription}(?:${kidneyLocation})?\.?$`,
@@ -776,11 +774,9 @@ function hasGuardSize(text: string, sizes: RegExp) {
 function blocksCystSettlement(text: string | null | undefined, oppositeSide: string | undefined) {
   if (!text || !/\b(?:structures?|measur(?:es|ing)|compressed|resolved)\b/i.test(text))
     return false;
-  const sizesJoined = text.replace(
-    wrappedFindingSize,
-    (_, phrase: string) =>
-      phrase.replace(/^(anechoic collections?) measures$/i, "$1 measuring") + " ",
-  );
+  const sizesJoined = text.replace(wrappedFindingSize, (_, phrase: string) => {
+    return phrase.replace(/^(anechoic collections?) measures$/i, "$1 measuring") + " ";
+  });
   const joinedSize = sizesJoined !== text;
   const normalized = sizesJoined
     .replace(wrappedMeasurement, "$1 ")
@@ -799,7 +795,7 @@ function blocksCystSettlement(text: string | null | undefined, oppositeSide: str
       return true;
     }
     pendingOpposite = undefined;
-    // Keep coordination within the clause so an exemption must account for every subject.
+    /** Keep coordination within the clause so an exemption must account for every subject. */
     for (const part of digits.split(";")) {
       const clause = part.trim();
       const directions = sides(clause, []);

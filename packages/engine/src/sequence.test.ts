@@ -1047,11 +1047,7 @@ describe("linked scans", () => {
       "settled",
       "The 8 mm collection in the right kidney has nearly resolved. It measures 8 mm in depth.",
     ],
-    [
-      completelyResolved,
-      "settled",
-      "The 45 mm collection has completely resolved.",
-    ],
+    [completelyResolved, "settled", "The 45 mm collection has completely resolved."],
   ])(
     "the right renal cyst alert for %j stays %s",
     (text, expected, twin, twinExpected = "settled") => {
