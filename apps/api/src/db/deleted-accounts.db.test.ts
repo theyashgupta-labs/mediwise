@@ -1188,14 +1188,22 @@ test("Profile and episode deletion finish without deadlocking over a grouped rep
 test("Creating an episode from two reports and deleting their old episode finish without deadlocking.", async () => {
   const { userId, profileId, reportId, episodeId } = await groupedReport();
   const otherId = randomUUID();
-  await db
-    .insert(reports)
-    .values({ id: otherId, profileId, sourceKind: "pdf", status: "done", episodeId });
+  await db.insert(reports).values({
+    id: otherId,
+    profileId,
+    sourceKind: "pdf",
+    status: "done",
+    episodeId,
+    collectedAt: "2025-01-01",
+  });
   const ids = [reportId, otherId];
   await raceReportLocks(
     ids,
     () => deleteEpisode(userId, episodeId),
-    () => insertEpisode({ profileId, name: "New", note: null, startedOn: "2025-01-01" }, ids),
+    async () => {
+      const episode = await insertEpisode({ profileId, name: "New", note: null }, ids);
+      expect(episode).not.toBeNull();
+    },
   );
   const remaining = await db
     .select({ id: episodes.id })

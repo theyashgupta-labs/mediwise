@@ -27,16 +27,37 @@ async function ownedProfile() {
   return { userId, profileId: profile!.id };
 }
 
+async function seedReports(profileId: string, ...dates: string[]) {
+  const rows = dates.map((collectedAt) => ({
+    id: randomUUID(),
+    profileId,
+    collectedAt,
+    status: "done" as const,
+    sourceKind: "pdf" as const,
+  }));
+  await db.insert(reports).values(rows);
+  return rows.map(({ id }) => id);
+}
+
+async function makeEpisode(
+  profileId: string,
+  name: string,
+  reportIds: string[],
+  note: string | null = null,
+) {
+  const episode = await insertEpisode({ profileId, name, note }, reportIds);
+  if (!episode) throw new Error("Expected an episode for the fixture reports");
+  return episode;
+}
+
 const rawEpisode = async (id: string) =>
   (await db.select().from(episodes).where(eq(episodes.id, id)))[0]!;
 
 test("an episode's name, note and summary are stored as v1: strings and read back as written", async () => {
   const { userId, profileId } = await ownedProfile();
-  const { id } = await insertEpisode(
-    { profileId, name: "Fever in May", note: "Started after travel", startedOn: "2025-05-01" },
-    [],
-  );
-  await saveSummary(id, { hash: "h", sentences: ["The fever settled."] }, userId, []);
+  const ids = await seedReports(profileId, "2025-05-01");
+  const { id } = await makeEpisode(profileId, "Fever in May", ids, "Started after travel");
+  await saveSummary(id, { hash: "h", sentences: ["The fever settled."] }, userId, ids);
 
   const raw = await rawEpisode(id);
   for (const column of [raw.name, raw.note, raw.summary]) expect(column).toMatch(/^v1:/);
@@ -54,10 +75,8 @@ test("an episode's name, note and summary are stored as v1: strings and read bac
 
 test("an episode update encrypts the fields it sets and leaves the others as they were", async () => {
   const { userId, profileId } = await ownedProfile();
-  const { id } = await insertEpisode(
-    { profileId, name: "Fever", note: null, startedOn: "2025-05-01" },
-    [],
-  );
+  const ids = await seedReports(profileId, "2025-05-01");
+  const { id } = await makeEpisode(profileId, "Fever", ids);
 
   await updateEpisode(id, { note: "A new note", endedOn: "2025-05-09" });
 
@@ -72,47 +91,28 @@ test("an episode update encrypts the fields it sets and leaves the others as the
 
 test("moving the earliest report to a new episode advances the original episode's start date", async () => {
   const { profileId } = await ownedProfile();
-  const { id: episodeId } = await insertEpisode(
-    { profileId, name: "May tests", note: null, startedOn: "2025-05-01" },
-    [],
-  );
-  const earlierId = randomUUID();
-  const report = { profileId, episodeId, status: "done", sourceKind: "pdf" } as const;
-  const rows = [
-    { ...report, id: earlierId, collectedAt: "2025-05-01" },
-    { ...report, collectedAt: "2025-05-09" },
-  ];
-  await db.insert(reports).values(rows);
+  const ids = await seedReports(profileId, "2025-05-01", "2025-05-09");
+  const { id: episodeId } = await makeEpisode(profileId, "May tests", ids);
 
-  await insertEpisode({ profileId, name: "Thyroid tests", note: null, startedOn: "2025-05-01" }, [
-    earlierId,
-  ]);
+  await makeEpisode(profileId, "Thyroid tests", [ids[0]!]);
 
   expect((await rawEpisode(episodeId)).startedOn).toBe("2025-05-09");
 });
 
 test("another owner gets no episode", async () => {
   const { profileId } = await ownedProfile();
-  const { id } = await insertEpisode(
-    { profileId, name: "Fever", note: null, startedOn: "2025-05-01" },
-    [],
-  );
+  const ids = await seedReports(profileId, "2025-05-01");
+  const { id } = await makeEpisode(profileId, "Fever", ids);
 
   expect(await findOwnedEpisode(randomUUID(), id)).toBeUndefined();
 });
 
 test("an episode report counts its markers like its title: a repeat print once, calculated rows and unread names", async () => {
   const { profileId } = await ownedProfile();
-  const { id: episodeId } = await insertEpisode(
-    { profileId, name: "Thyroid tests", note: null, startedOn: "2025-05-01" },
-    [],
-  );
-  const [report] = await db
-    .insert(reports)
-    .values({ profileId, status: "done", sourceKind: "pdf", collectedAt: "2025-05-01", episodeId })
-    .returning({ id: reports.id });
+  const ids = await seedReports(profileId, "2025-05-01");
+  const { id: episodeId } = await makeEpisode(profileId, "Thyroid tests", ids);
   const row = (markerKey: string | null, derived = false) => ({
-    reportId: report!.id,
+    reportId: ids[0]!,
     markerKey,
     rawName: markerKey ?? "Unread test",
     value: 1,
@@ -129,24 +129,14 @@ test("an episode report counts its markers like its title: a repeat print once, 
       row("ldl_hdl_ratio", true),
     ]);
 
-  expect(await listEpisodeReports(episodeId)).toMatchObject([{ id: report!.id, markerCount: 4 }]);
+  expect(await listEpisodeReports(episodeId)).toMatchObject([{ id: ids[0]!, markerCount: 4 }]);
 });
 
 test.each(["move", "delete"])("a late summary cannot undo a report %s", async (change) => {
   const { userId, profileId } = await ownedProfile();
-  const row = { profileId, name: "May", note: null, startedOn: "2025-05-01" };
-  const { id } = await insertEpisode(row, []);
-  const ids = [randomUUID(), randomUUID()];
-  await db.insert(reports).values(
-    ids.map((reportId) => ({
-      id: reportId,
-      profileId,
-      episodeId: id,
-      sourceKind: "pdf" as const,
-      status: "done" as const,
-    })),
-  );
-  if (change === "move") await insertEpisode(row, [ids[0]!]);
+  const ids = await seedReports(profileId, "2025-05-01", "2025-05-09");
+  const { id } = await makeEpisode(profileId, "May", ids);
+  if (change === "move") await makeEpisode(profileId, "May", [ids[0]!]);
   else await db.delete(reports).where(eq(reports.id, ids[0]!));
 
   await saveSummary(id, { hash: "old", sentences: ["Two reports."] }, userId, ids);
