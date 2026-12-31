@@ -7,10 +7,17 @@ import { formatReportDate, MarkerValue, markerLink, studiesLink } from "@/module
 import type { TrendDetail } from "../types";
 import { TrendConflict } from "./trend-conflict";
 
+type TrendPoint = TrendDetail["points"][number];
+type SameDayPoint = TrendPoint["sameDay"][number];
+type SameDayDates = "collectedAt" | "createdAt";
+
 type TrendPointsProps = {
   markerKey: string;
   category: string;
-  points: (TrendDetail["points"][number] & { date: string })[];
+  points: (Omit<TrendPoint, "sameDay"> & {
+    date: string;
+    sameDay: (Omit<SameDayPoint, SameDayDates> & Partial<Pick<SameDayPoint, SameDayDates>>)[];
+  })[];
   unit: string | null;
   precision: number;
 };
@@ -25,7 +32,9 @@ export function TrendPoints({ markerKey, category, points, unit, precision }: Tr
     point,
     ...point.sameDay.map((other) => ({
       ...other,
-      date: formatReportDate(other.collectedAt, other.createdAt),
+      date: other.createdAt
+        ? formatReportDate(other.collectedAt ?? null, other.createdAt)
+        : point.date,
       conflict: undefined,
     })),
   ]);
