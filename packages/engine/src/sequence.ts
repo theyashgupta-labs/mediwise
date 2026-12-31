@@ -1977,7 +1977,10 @@ export function settleFinding(
           const named = organs(text);
           const source = named.length ? named : context;
           return source.length && source.every(isRenal)
-            ? sides(text, source.flatMap(({ sides }) => sides))
+            ? sides(
+                text,
+                source.flatMap(({ sides }) => sides),
+              )
             : [];
         }),
       );
