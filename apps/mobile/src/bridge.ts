@@ -200,16 +200,17 @@ function watchLaunch() {
     "padding: max(2rem, env(safe-area-inset-top)) 1rem; overflow-wrap: anywhere";
   let failure: ReturnType<typeof setTimeout> | undefined;
   let activeRetry: HTMLButtonElement | undefined;
+
+  const updateMessageVisibility = () => {
+    message.hidden =
+      failure === undefined && [...root.children].some((child) => child.matches(recoveryCard));
+  };
+
   const loading = setTimeout(() => {
     updateMessageVisibility();
     if (!activeRetry) message.textContent = loadingText;
     root.after(message);
   }, 3000);
-
-  function updateMessageVisibility() {
-    message.hidden =
-      failure === undefined && [...root.children].some((child) => child.matches(recoveryCard));
-  }
 
   function clearRetry() {
     clearTimeout(failure);
