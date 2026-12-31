@@ -96,11 +96,10 @@ const store = vi.hoisted(() => {
                     date: report.date,
                     ...row,
                   })) ??
-                  (markers.get(report.id) ?? []).flatMap(
-                    ({ markerKey, ...row }) =>
-                      markerKey
-                        ? [{ reportId: report.id, date: report.date, markerKey, ...row }]
-                        : [],
+                  (markers.get(report.id) ?? []).flatMap(({ markerKey, ...row }) =>
+                    markerKey
+                      ? [{ reportId: report.id, date: report.date, markerKey, ...row }]
+                      : [],
                   ),
               )
           : [],
@@ -756,7 +755,9 @@ async function patternEvidence(locale: string) {
         key: "gout_risk",
         name: locale === "hi" ? "गाउट का जोखिम" : "Gout risk",
         description:
-          locale === "hi" ? "यूरिक एसिड ऑप्टिमल रेंज से ऊपर।" : "Uric acid above the optimal range.",
+          locale === "hi"
+            ? "यूरिक एसिड ऑप्टिमल रेंज से ऊपर।"
+            : "Uric acid above the optimal range.",
         severity: "watch",
         change: "worsening",
         matched: [{ markerKey: "uric_acid", value: 10, unit: "mg/dL", reportId: "later" }],
