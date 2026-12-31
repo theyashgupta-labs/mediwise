@@ -929,33 +929,34 @@ describe("linked scans", () => {
       "open",
       "The right renal cortex is compressed. It measures\n8 mm.",
     ],
-    ...["anechoic collection measuring", "anechoic structure of", "anechoic structure measures"].flatMap(
-      (finding) =>
-        ["\n", "\n\n"].map((gap) => [
-          `No hydronephrosis\n\n${finding}${gap}45 mm in the right kidney.`,
-          "open",
-          `No hydronephrosis\n\nNo ${finding}${gap}45 mm in the right kidney.`,
-        ]),
+    ...[
+      "anechoic collection measuring",
+      "anechoic structure of",
+      "anechoic structure measures",
+    ].flatMap((finding) =>
+      ["\n", "\n\n"].map((gap) => [
+        `No hydronephrosis\n\n${finding}${gap}45 mm in the right kidney.`,
+        "open",
+        `No hydronephrosis\n\nNo ${finding}${gap}45 mm in the right kidney.`,
+      ]),
     ),
     ...["of", "measures"].map((verb) => [
       `An anechoic structure ${verb} 45 mm in the right kidney.`,
       "open",
       `An anechoic structure ${verb} 29 mm in the right kidney.`,
     ]),
-    ...["loss of the normal structure", "lost normal structure", "distortion of normal structure"].flatMap(
-      (damage) => [
-        [
-          `A 45 mm haematoma with ${damage} is seen in the right kidney.`,
-          "open",
-          `No 45 mm haematoma or ${damage} is seen in the right kidney.`,
-        ],
-        [
-          `The right kidney has ${damage}.`,
-          "open",
-          `No ${damage} is seen in the right kidney.`,
-        ],
+    ...[
+      "loss of the normal structure",
+      "lost normal structure",
+      "distortion of normal structure",
+    ].flatMap((damage) => [
+      [
+        `A 45 mm haematoma with ${damage} is seen in the right kidney.`,
+        "open",
+        `No 45 mm haematoma or ${damage} is seen in the right kidney.`,
       ],
-    ),
+      [`The right kidney has ${damage}.`, "open", `No ${damage} is seen in the right kidney.`],
+    ]),
     [
       "The 8 mm collection has partly resolved and a second collection measures 30 mm.",
       "open",
@@ -1066,12 +1067,20 @@ describe("linked scans", () => {
     ["Both kidneys show loss of normal structure.", "open"],
     ["Loss of normal structure near the left adrenal.", "open"],
     ["The left renal cortex is compressed. It measures\n4.5 cm.", "settled"],
-  ])("findings %j leave the right renal cyst alert %s on a scan of both kidneys", (findings, state) => {
-    const current = { ...earlier, studies: [{ ...earlierStudy!, ...cystAlert }] };
-    const scan = { ...laterStudy!, bodyRegion: "Kidneys", impression: "No right renal cyst.", findings };
-    const visit = laterWith({ studies: [scan] });
-    expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(state);
-  });
+  ])(
+    "findings %j leave the right renal cyst alert %s on a scan of both kidneys",
+    (findings, state) => {
+      const current = { ...earlier, studies: [{ ...earlierStudy!, ...cystAlert }] };
+      const scan = {
+        ...laterStudy!,
+        bodyRegion: "Kidneys",
+        impression: "No right renal cyst.",
+        findings,
+      };
+      const visit = laterWith({ studies: [scan] });
+      expect(settleFinding(alert, current, [visit])?.state ?? "open").toBe(state);
+    },
+  );
 
   test.each(["Renal cyst 45 mm.", "Bilateral renal cysts 45 mm."])(
     "a scan of both kidneys keeps %j open when the damage is on the left",
