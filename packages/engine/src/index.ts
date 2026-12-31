@@ -597,7 +597,10 @@ export {
   type AttentionMarker,
   type AttentionVisit,
   buildAttention,
+  dayConflict,
   isFlaggedOptimal,
+  readingsByDay,
+  seriesOf,
 } from "./attention.js";
 export { retestDueDate } from "./retest.js";
 export {

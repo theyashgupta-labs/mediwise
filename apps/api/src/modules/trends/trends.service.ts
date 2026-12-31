@@ -1,6 +1,7 @@
 import {
   categories,
   categoryLabel,
+  dayConflict,
   daysBetween,
   derived,
   fitsSeries,
@@ -8,6 +9,7 @@ import {
   isWhiteCell,
   type Marker,
   markers,
+  readingsByDay,
   repeatsMarker,
   rowTrendDirection,
   sameScale,
@@ -183,36 +185,14 @@ export function visitDate(report: Pick<StoredReport, "collectedAt" | "createdAt"
   return report.collectedAt ?? report.createdAt.toISOString().slice(0, 10);
 }
 
-function readingsByDay(reports: StoredReport[], rows: StoredRow[]) {
-  const dates = new Map(reports.map((report) => [report.id, visitDate(report)]));
-  const readings = new Map<string, StoredRow[]>();
-  for (const row of rows) {
-    const date = dates.get(row.reportId);
-    if (!date || !row.markerKey || (row.performedAt != null && row.performedAt !== date)) continue;
-    const key = `${row.markerKey}:${date}`;
-    const day = readings.get(key) ?? [];
-    day.push(row);
-    readings.set(key, day);
-  }
-  return readings;
-}
-
 function sameReportStudies(a: StoredRow, b: StoredRow) {
   return a.source === "study" && b.source === "study" && a.reportId === b.reportId;
 }
 
-function dayConflict(entry: Marker, day: StoredRow[]) {
-  const assessed = day.flatMap((row) =>
-    row.status != null && row.value != null && Number.isFinite(row.value)
-      ? [{ row, status: row.status, value: row.value }]
-      : [],
-  );
-  return assessed.filter(({ row, status }) =>
-    assessed.some((other) => other.status !== status && fitsSeries(entry, row, other.row)),
-  );
-}
-
-function conflictReadings(participants: ReturnType<typeof dayConflict>, display?: StoredRow) {
+function conflictReadings(
+  participants: ReturnType<typeof dayConflict<StoredRow>>,
+  display?: StoredRow,
+) {
   const readingKey = ({ reportId, value, unit, status, labName }: StoredRow) =>
     JSON.stringify([reportId, value, unit, status, labKey(labName)]);
   const seen = new Set(display ? [readingKey(display)] : []);
@@ -449,7 +429,9 @@ async function loadSeries(userId: string, profileId: string, includeConflicts: b
   const replaced: ReplacedRows = new Map();
   const picked = includeConflicts ? pickStudyRows(rows, replaced) : pickRows(rows);
   const linked = new Set(pairs);
-  const readings = includeConflicts ? readingsByDay(ordered, rows) : undefined;
+  const readings = includeConflicts
+    ? readingsByDay(new Map(ordered.map((report) => [report.id, visitDate(report)])), rows)
+    : undefined;
   const keys = new Set([...picked.values()].flatMap((report) => [...report.keys()]));
   const series = [...keys].sort(byCatalogOrder).flatMap((key) => {
     const entry = catalog.get(key)?.entry;
@@ -496,7 +478,7 @@ function withSuggestion(series: Series, locale: TextLocale) {
   return visible;
 }
 
-function watchConflict(days: ReturnType<typeof readingsByDay>, markerKey: string, date: string) {
+function watchConflict(days: Map<string, StoredRow[]>, markerKey: string, date: string) {
   const day = days.get(`${markerKey}:${date}`);
   const entry = catalog.get(markerKey)?.entry;
   if (!day || !entry) return undefined;
@@ -571,13 +553,14 @@ export async function getTrend(
     repo.listMarkerRows(userId, profileId, markerKey),
     listLinkedPairs(profileId),
   ]);
+  const dates = new Map(ordered.map((report) => [report.id, visitDate(report)]));
   const replaced: ReplacedRows = new Map();
   const series = toSeries(
     known.entry,
     ordered,
     pickStudyRows(rows, replaced),
     new Set(pairs),
-    readingsByDay(ordered, rows),
+    readingsByDay(dates, rows),
     replaced,
   );
   if (series.points.length === 0) throw notFound;

@@ -88,6 +88,7 @@ export const dashboard = {
     soon: "Soon",
   },
   suggestion: {
+    conflictQuestion: "Ask your doctor which reading to use and when to test again.",
     markers: "Markers behind this suggestion",
     openStudy: "Open the study report",
     disclaimer: "MediWise is for information. Ask your doctor before you act on this.",

@@ -103,6 +103,7 @@ export const dashboard: Messages["dashboard"] = {
     soon: review("जल्द"),
   },
   suggestion: {
+    conflictQuestion: review("अपने डॉक्टर से पूछें कि कौन सी रीडिंग मानें और दोबारा टेस्ट कब कराएँ।"),
     markers: review("इस सुझाव के पीछे के मार्कर"),
     openStudy: review("स्टडी रिपोर्ट खोलें"),
     disclaimer: review("MediWise जानकारी के लिए है। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।"),
