@@ -3437,3 +3437,166 @@ describe("held counts after a neutrophil repeat", () => {
     }
   });
 });
+
+describe("later conflicts with a renal cyst settlement", () => {
+  const finding = { kind: "study_alert" as const, citedKeys: [], citedStudyIds: ["original"] };
+  const scan: VisitStudy = {
+    id: "original",
+    kind: "ultrasound",
+    bodyRegion: "KUB",
+    impression: null,
+    findings: null,
+    measurements: [],
+  };
+
+  function original(impression: string, changes: Partial<VisitStudy> = {}): Visit {
+    return {
+      date: "2026-01-01",
+      labName: null,
+      markers: [],
+      studies: [{ ...scan, impression, ...changes }],
+    };
+  }
+
+  function followUp(reportId: string, date: string, changes: Partial<VisitStudy>): LaterVisit {
+    return {
+      date,
+      reportId,
+      linked: true,
+      labName: null,
+      markers: [],
+      studies: [{ ...scan, id: reportId, ...changes }],
+    };
+  }
+
+  function mixedFindings(side: string) {
+    return `No collection with a 45 mm ${side} renal mass.`;
+  }
+
+  const normal = followUp("normal", "2026-01-02", { impression: "Normal study." });
+  const lastNormal = followUp("last-normal", "2026-01-04", { impression: "Normal study." });
+  const conflict = followUp("conflict", "2026-01-03", { findings: mixedFindings("right") });
+  const right = original("Right renal cyst 45 mm.");
+  const directions = [
+    { side: "Right", opposite: "left" },
+    { side: "Left", opposite: "right" },
+  ];
+
+  test.each(directions)("a wrapped $side renal cyst keeps its side", ({ side, opposite }) => {
+    const current = original(`${side} renal\ncortical cyst 45 mm.`);
+    for (const direction of [opposite, side.toLowerCase()]) {
+      const visit = followUp("conflict", normal.date, {
+        impression: "Normal study.",
+        findings: mixedFindings(direction),
+      });
+      const state = direction === opposite ? "settled" : "open";
+      expect(settleFinding(finding, current, [visit])?.state ?? "open").toBe(state);
+    }
+  });
+
+  test.each(directions)("a newer $side renal conflict keeps it open", ({ side, opposite }) => {
+    const current = original(`${side} renal cyst 45 mm.`);
+    const other = followUp("opposite", conflict.date, { findings: mixedFindings(opposite) });
+    const same = followUp("conflict", conflict.date, {
+      findings: mixedFindings(side.toLowerCase()),
+    });
+    expect(settleFinding(finding, current, [normal, other])?.state).toBe("settled");
+    expect(settleFinding(finding, current, [normal, same])).toBeUndefined();
+  });
+
+  test.each([
+    ["Left KUB", "Cortical cyst 45 mm."],
+    ["KUB", "Left cortical cyst 45 mm."],
+  ])("%s supplies the organ for %j", (bodyRegion, impression) => {
+    const current = original(impression, { bodyRegion });
+    for (const side of ["right", "left"]) {
+      const visit = followUp("conflict", normal.date, {
+        bodyRegion,
+        impression: "Normal study.",
+        findings: mixedFindings(side),
+      });
+      expect(settleFinding(finding, current, [visit])?.state ?? "open").toBe(
+        side === "right" ? "settled" : "open",
+      );
+    }
+  });
+
+  test.each([
+    ["KUB", "Right ovarian cyst 45 mm."],
+    ["Abdomen", "Hepatic cyst 45 mm."],
+    ["KUB", "Right breast cyst 45 mm."],
+    ["Abdomen", "Thyroid cyst 45 mm."],
+    ["Pelvis", "Right ovarian cyst 45 mm."],
+    ["KUB", "Liver\ncortical cyst 45 mm."],
+  ])("a %s study keeps the organ named in %j", (bodyRegion, impression) => {
+    const current = original(impression, { bodyRegion, findings: "Right kidney is normal." });
+    const visit = followUp("conflict", normal.date, {
+      bodyRegion,
+      impression: "Normal study.",
+      findings: mixedFindings("right"),
+    });
+    expect(settleFinding(finding, current, [visit])?.state).toBe("settled");
+  });
+
+  test("an older scan reported after the selected normal scan leaves the alert settled", () => {
+    const older = followUp("older", conflict.date, {
+      performedAt: "2026-01-01",
+      findings: mixedFindings("right"),
+    });
+    expect(settleFinding(finding, right, [normal, older])?.reportId).toBe("normal");
+  });
+
+  test("the existing report order veto still applies to an older repeat", () => {
+    const older = followUp("older", conflict.date, {
+      performedAt: "2026-01-01",
+      impression: "Right renal cyst 45 mm.",
+    });
+    expect(settleFinding(finding, right, [normal, older])).toBeUndefined();
+  });
+
+  test("the last of two normal scans settles the alert", () => {
+    expect(settleFinding(finding, right, [normal, lastNormal])?.reportId).toBe("last-normal");
+  });
+
+  test("a clearly normal scan after a conflicting scan settles the alert again", () => {
+    expect(settleFinding(finding, right, [normal, conflict, lastNormal])?.reportId).toBe(
+      "last-normal",
+    );
+  });
+
+  test("a conflict on the selected scan date keeps the alert open", () => {
+    const sameDay = { ...conflict, date: normal.date };
+    expect(settleFinding(finding, right, [normal, sameDay])).toBeUndefined();
+  });
+
+  test("a second study in the selected report can keep the alert open", () => {
+    const visit = { ...normal, studies: [...normal.studies, ...conflict.studies] };
+    expect(settleFinding(finding, right, [visit])).toBeUndefined();
+  });
+
+  test("scan date determines which reports can add a conflict", () => {
+    const delayed = { ...normal, date: lastNormal.date };
+    const newerScan = followUp("newer", conflict.date, {
+      performedAt: "2026-01-05",
+      findings: mixedFindings("right"),
+    });
+    expect(settleFinding(finding, right, [newerScan, delayed])).toBeUndefined();
+  });
+
+  test.each([
+    { kind: "mri" },
+    { bodyRegion: "Neck" },
+    { bodyRegion: "Left KUB", findings: "No collection with a 45 mm mass." },
+  ])("a scan with %j leaves the alert settled", (changes) => {
+    const visit = followUp("other", conflict.date, {
+      findings: mixedFindings("right"),
+      ...changes,
+    });
+    expect(settleFinding(finding, right, [normal, visit])?.state).toBe("settled");
+  });
+
+  test("an unlinked scan leaves the alert settled", () => {
+    const unlinked = { ...conflict, linked: false };
+    expect(settleFinding(finding, right, [normal, unlinked])?.state).toBe("settled");
+  });
+});
