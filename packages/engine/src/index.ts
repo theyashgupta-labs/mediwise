@@ -639,6 +639,7 @@ export {
   restoreStudyAlerts,
   reviewStoredAlert,
   storedFindingQuestion,
+  updateUncheckedComparisonNote,
 } from "./findings.js";
 export { hedgeStoredFinding, hedgeStoredQuestion, scanClaim } from "./stored-links.js";
 export {
