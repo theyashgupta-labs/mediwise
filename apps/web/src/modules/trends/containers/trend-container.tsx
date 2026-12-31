@@ -15,6 +15,7 @@ import { useActiveProfile } from "@/modules/profiles";
 import { formatReportDate } from "@/modules/reports";
 import { ChangeLabel } from "../components/change-label";
 import { LabNote } from "../components/lab-note";
+import { RecentTrendConflicts } from "../components/trend-conflict";
 import { TrendPoints } from "../components/trend-points";
 import { directionStyles, displayDirection, displayUnit } from "../config/trends";
 import { useTrend } from "../hooks/use-trends";
@@ -82,8 +83,14 @@ export function TrendContainer() {
 
   const data = trend.data;
   const direction = displayDirection(data);
+  const showChange =
+    direction !== null && !data.points.slice(-2).some((point) => point.conflict?.primary);
+  const suggestion = data.conflictSuggestion ?? data.suggestion;
   const points = data.points.map((point) => ({
     ...point,
+    ...point.conflict?.primary,
+    labName: point.displayLab ? point.displayLab.name : point.labName,
+    labChange: point.displayLab?.change ?? point.labChange,
     date: formatReportDate(point.collectedAt, point.createdAt),
   }));
   return (
@@ -94,20 +101,23 @@ export function TrendContainer() {
         actions={reviewed && <BackLink profileId={reviewed.id} />}
       />
       <div className="space-y-8">
-        {data.change && (
+        {data.change && direction && (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-muted-foreground">{t.direction[direction]}</span>
-            <ChangeLabel
-              stable={direction === "stable"}
-              change={data.change}
-              precision={data.precision}
-              unit={data.unit}
-              className={cn("text-base", directionStyles[direction].text)}
-            />
+            {showChange && (
+              <ChangeLabel
+                stable={direction === "stable"}
+                change={data.change}
+                precision={data.precision}
+                unit={data.unit}
+                className={cn("text-base", directionStyles[direction].text)}
+              />
+            )}
             <span className="text-muted-foreground">{t.detail.sinceBefore}</span>
           </p>
         )}
-        {data.suggestion && (
+        <RecentTrendConflicts points={points} detail />
+        {suggestion && (
           <p
             data-testid="trend-detail-suggestion"
             data-card
@@ -116,7 +126,7 @@ export function TrendContainer() {
             <Lightbulb className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
             <span>
               <span className="sr-only">{t.suggestion}: </span>
-              {data.suggestion}
+              {suggestion}
             </span>
           </p>
         )}
@@ -147,7 +157,10 @@ export function TrendContainer() {
             precision={data.precision}
             today={new Date()}
           />
-          <LabNote labCount={data.labCount} />
+          <LabNote
+            labCount={data.displayLabCount ?? data.labCount}
+            mixedLabEvidence={data.mixedLabEvidence}
+          />
         </div>
         <TrendPoints
           markerKey={data.markerKey}

@@ -14,7 +14,7 @@ import {
 } from "./trends";
 
 const item = (name: string, percent: number | null) =>
-  ({ name, change: { absolute: 1, percent } }) as TrendItem;
+  ({ name, change: { absolute: 1, percent }, points: [] as TrendItem["points"] }) as TrendItem;
 
 test("a change prints its sign, unit and percent", () => {
   expect(formatChange({ absolute: -40, percent: -25 }, 0, "mg/dL")).toBe("−40 mg/dL (−25%)");
@@ -120,6 +120,7 @@ test("a trend row shows only when it passes every active filter", () => {
     category: "lipids",
     direction: "worsening",
     latestStatus: "watch",
+    points: [] as TrendItem["points"],
   } as TrendItem;
   expect(matchesTrend(row, {})).toBe(true);
   expect(matchesTrend(row, { category: "lipids", direction: "worsening", status: "watch" })).toBe(

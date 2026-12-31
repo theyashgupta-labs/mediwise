@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
+import { messages } from "@/test/messages";
 import { familyNetwork, renderApp, resetApp } from "@/test/render-app";
 
 afterEach(resetApp);
@@ -12,7 +13,7 @@ test("the phone and desktop rows show Stable when a change rounds to zero", asyn
     category: "thyroid",
     unit: "µIU/mL",
     precision: 2,
-    points: [{ value: 2.341 }, { value: 2.344 }],
+    points: [{ value: 2.341 }, { value: 2.344, labName: "Lab A" }],
     latestStatus: "optimal",
     change: { absolute: 0.003, percent: 0.1 },
     direction: "improving",
@@ -22,10 +23,13 @@ test("the phone and desktop rows show Stable when a change rounds to zero", asyn
   });
   await renderApp("/trends");
 
-  const row = within(await screen.findByTestId("trend-row"));
+  const link = await screen.findByTestId("trend-row");
+  expect(link.getAttribute("href")).toBe("/trends/tsh");
+  const row = within(link);
   expect(row.getByText("Stable, No change")).toBeTruthy();
   expect(row.getByText("Stable")).toBeTruthy();
   expect(row.getByText("No change")).toBeTruthy();
+  expect(within(link.parentElement!).queryByText("Lab A")).toBeNull();
 });
 
 async function stableRow(
@@ -79,4 +83,95 @@ test("the phone line falls back to the unsigned amount without a percent", async
 test("the phone line uses the full stable change when the percent rounds to zero", async () => {
   const row = await stableRow(80, 80.03, 0.04, "en", 2);
   expect(row.getByText("Stable, Changed by 0.03 mg/dL (0%)")).toBeTruthy();
+});
+
+test.each([
+  { locale: "en", filter: "risk", label: "Readings from this day do not agree" },
+  { locale: "hi", filter: "optimal", label: "परस्पर विरोधी रीडिंग" },
+] as const)("the $locale conflict matches $filter", async ({ locale, filter, label }) => {
+  const marker = {
+    markerKey: "heart_rate",
+    name: "Heart rate",
+    category: "studies",
+    unit: "bpm",
+    precision: 0,
+    latestStatus: "optimal",
+    change: { absolute: 0, percent: 0 },
+    direction: "stable",
+    conflicting: true,
+    points: [
+      { value: 72 },
+      {
+        reportId: "a",
+        value: 72,
+        collectedAt: "2025-06-01",
+        createdAt: "2025-06-01T08:00:00Z",
+        conflict: {
+          unit: "bpm",
+          readings: [{ reportId: "b", value: 150, unit: "bpm", status: "risk" }],
+        },
+      },
+    ],
+  };
+  familyNetwork({
+    "GET /trends": () => ({
+      reportCount: 2,
+      categories: [],
+      markers: [marker],
+      attention: [],
+      latestConflictKeys: ["heart_rate"],
+    }),
+  });
+  await renderApp(`/trends?status=${filter}`, { locale });
+
+  const link = await screen.findByTestId("trend-row");
+  const row = within(link.parentElement!);
+  expect(row.getByText(label)).toBeTruthy();
+  expect(row.getByText("150")).toBeTruthy();
+  expect(row.getAllByText("bpm")).toHaveLength(2);
+  expect(row.getByText(messages[locale].common.status.risk)).toBeTruthy();
+  expect(row.queryByText(messages[locale].trends.direction.stable)).toBeNull();
+  expect(screen.queryByTestId("watch-none")).toBeNull();
+});
+
+test.each([true, false])("Risk keeps both readings with risk first: %s", async (riskFirst) => {
+  const base = { reportId: "earlier", unit: "bpm" };
+  const risk = { ...base, value: 150, status: "risk" as const, labName: "Lab B" };
+  const optimal = { ...base, value: 72, status: "optimal" as const, labName: "Lab A" };
+  const marker = {
+    markerKey: "heart_rate",
+    name: "Heart rate",
+    category: "studies",
+    unit: "bpm",
+    precision: 0,
+    latestStatus: "watch",
+    direction: "stable",
+    conflictDirection: null,
+    points: [
+      {
+        ...(riskFirst ? risk : optimal),
+        collectedAt: "2026-01-10",
+        createdAt: "2026-01-10T08:00:00Z",
+        conflict: { unit: "bpm", readings: [optimal], ...(!riskFirst && { primary: risk }) },
+      },
+      { ...risk, reportId: "later", value: 105, status: "watch" },
+    ],
+  };
+  familyNetwork({
+    "GET /trends": () => ({ reportCount: 2, categories: [], markers: [marker], attention: [] }),
+  });
+  await renderApp("/trends?status=risk");
+
+  const link = await screen.findByTestId("trend-row");
+  const row = within(link.parentElement!);
+  expect(row.getByText(messages.en.trends.earlierConflict)).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Heart rate/ })).toBe(link);
+  const latest = within(link);
+  expect(latest.getByText("105")).toBeTruthy();
+  expect(latest.getByText("Lab B")).toBeTruthy();
+  for (const reading of [risk, optimal]) {
+    const status = messages.en.common.status[reading.status];
+    const name = new RegExp(`${reading.value}.*bpm.*${status}.*${reading.labName}`);
+    expect(row.getByRole("link", { name }).getAttribute("href")).toBe("/reports/earlier");
+  }
 });

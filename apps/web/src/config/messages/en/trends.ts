@@ -3,6 +3,8 @@ import { formatCount } from "../locales";
 
 export const trends = {
   direction: { improving: "Improving", worsening: "Worsening", stable: "Stable" },
+  conflict: "Readings from this day do not agree",
+  earlierConflict: "The earlier readings do not agree",
   changedBy: (change: string) => `Changed by ${change}`,
   verdict: {
     improved: "Improved",
@@ -33,7 +35,7 @@ export const trends = {
   list: {
     title: "Trends",
     facts: (markers: number, reports: number) =>
-      `${plural("en", markers, { one: "1 marker", other: `${formatCount("en", markers)} markers` })}, ${formatCount("en", reports)} reports`,
+      `${plural("en", markers, { one: "1 marker", other: `${formatCount("en", markers)} markers` })}, ${plural("en", reports, { one: "1 report", other: `${formatCount("en", reports)} reports` })}`,
     all: "All markers",
     compare: "Compare reports",
     loadError: "We could not load your trends.",
@@ -88,6 +90,7 @@ export const trends = {
     band: "Optimal range for your profile",
     labNote: (n: number) =>
       `This chart shows values from ${formatCount("en", n)} labs. Ranges can differ by lab.`,
+    labRangeCaution: "Ranges can differ by lab.",
   },
   compare: {
     title: "Compare reports",

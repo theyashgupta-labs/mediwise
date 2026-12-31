@@ -4,11 +4,16 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { env } from "../../config/env.js";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { profiles, reports } from "../../db/schema.js";
+import { profiles, reportFiles, reports, studies, studyMeasurements } from "../../db/schema.js";
 import { getSpendSummary, stepCostCents, userCostCentsLastDay } from "../spend/index.js";
 import { listSeries } from "../trends/index.js";
 import { findIntro, saveIntro } from "./year-review.repo.js";
-import { buildYearReview, writeYearReviewIntro } from "./year-review.service.js";
+import {
+  buildYearReview,
+  currentYearReviewIntroHash,
+  getYearReview,
+  writeYearReviewIntro,
+} from "./year-review.service.js";
 
 const create = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
@@ -103,4 +108,55 @@ test("a late intro cannot restore text after an input report is deleted", async 
 
   await saveIntro(profileId, intro, userId, reportIds);
   expect(await findIntro(profileId)).toBeNull();
+});
+
+test("a same-day ECG conflict keeps the base year review response and intro hash", async () => {
+  const userId = randomUUID();
+  const { profileId, reportIds } = await insertDenseHistory(
+    userId,
+    denseHistoryReports("2026-10-13").slice(0, 2),
+  );
+  const files = reportIds.map((reportId) => ({
+    id: randomUUID(),
+    reportId,
+    storagePath: `${userId}/${reportId}/ecg.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  }));
+  const scans = [files[0]!, files[0]!, files[1]!].map(({ id, reportId }, pageIndex) => ({
+    id: randomUUID(),
+    reportId,
+    reportFileId: id,
+    kind: "ecg" as const,
+    pageIndex,
+  }));
+  await db.insert(reportFiles).values(files);
+  await db.insert(studies).values(scans);
+  const marker = { key: "heart_rate", unit: "bpm" };
+  await db.insert(studyMeasurements).values([
+    { ...marker, studyId: scans[0]!.id, value: 72, status: "optimal" },
+    { ...marker, studyId: scans[2]!.id, value: 105, status: "watch" },
+  ]);
+  const hash = await currentYearReviewIntroHash(userId, profileId);
+  expect(hash).not.toBeNull();
+  const sentences = ["Two visits included ECGs."];
+  await saveIntro(profileId, { hash: hash!, sentences }, userId, reportIds);
+  const baseSeries = await listSeries(userId, profileId);
+  const before = await getYearReview(userId, profileId);
+  expect(before.intro).toEqual(sentences);
+  expect(before.moved).toContainEqual(
+    expect.objectContaining({
+      markerKey: "heart_rate",
+      from: expect.objectContaining({ value: 72, status: "optimal" }),
+      to: expect.objectContaining({ value: 105, status: "watch" }),
+    }),
+  );
+
+  await db
+    .insert(studyMeasurements)
+    .values({ ...marker, studyId: scans[1]!.id, value: 150, status: "risk" });
+  expect(await listSeries(userId, profileId)).toEqual(baseSeries);
+  expect(await getYearReview(userId, profileId)).toEqual(before);
+  expect(await currentYearReviewIntroHash(userId, profileId)).toBe(hash);
+  expect(await findIntro(profileId)).toEqual({ hash, sentences });
 });

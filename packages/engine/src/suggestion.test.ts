@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { derived, markers } from "./catalog/index.js";
 import { hindiCopyProblems, hindiSentences } from "./catalog/text.js";
-import { doctorLine, type TrendSuggestionInput, trendSuggestion } from "./suggestion.js";
+import {
+  doctorLine,
+  type TrendSuggestionInput,
+  trendConflictSuggestion,
+  trendSuggestion,
+} from "./suggestion.js";
 import type { MarkerStatus, TrendDirection } from "./types.js";
 
 const input = (overrides: Partial<TrendSuggestionInput>): TrendSuggestionInput => ({
@@ -99,6 +104,46 @@ describe("trendSuggestion", () => {
       "13 हफ़्ते में HbA1c का दोबारा टेस्ट करें। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।",
     );
   });
+
+  test("a conflict replaces reassurance and keeps risk and worsening follow-ups", () => {
+    const optimal = trendConflictSuggestion(input({}), "en", true);
+    expect(optimal).toContain("Ask your doctor which reading to use and when to test again.");
+    expect(optimal).toContain("Measure LDL cholesterol again at your next checkup.");
+    expect(optimal).not.toContain("Keep your current habits.");
+    const improving = trendConflictSuggestion(
+      input({ status: "watch", direction: "improving" }),
+      "en",
+      false,
+    );
+    expect(improving).toMatch(/Retest LDL cholesterol in/);
+    expect(improving).not.toContain("moves toward your optimal range.");
+    expect(trendConflictSuggestion(input({ status: "risk" }), "en", true)).toMatch(/Retest/);
+    expect(trendConflictSuggestion(input({ direction: "worsening" }), "en", true)).toMatch(
+      /to see if this change continues/,
+    );
+    expect(trendConflictSuggestion(input({}), "hi", true)).toContain("अपने डॉक्टर से पूछें");
+  });
+
+  test.each([
+    ["en", "Do not start a supplement on your own.", "when to test again"],
+    ["hi", "अपने आप सप्लीमेंट शुरू न करें।", "दोबारा टेस्ट कब कराएँ"],
+  ] as const)(
+    "a worsening supplement reading in %s keeps the precautions",
+    (locale, caution, retest) => {
+      const latest = input({
+        markerKey: "vitamin_d",
+        value: 12,
+        status: "risk",
+        direction: "worsening",
+        optimalLow: 30,
+        optimalHigh: 100,
+      });
+      const text = trendConflictSuggestion(latest, locale, true);
+      expect(text).toContain(caution);
+      expect(text).toContain(retest);
+      expect(text).toContain(doctorLine[locale]);
+    },
+  );
 
   const statuses: MarkerStatus[] = ["optimal", "watch", "risk", "unknown"];
   const directions: TrendDirection[] = ["improving", "worsening", "stable"];

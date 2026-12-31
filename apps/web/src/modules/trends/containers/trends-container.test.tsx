@@ -294,3 +294,74 @@ test.each([
   ).toBeTruthy();
   expect(screen.queryByText(text.watch.unchecked)).toBeNull();
 });
+
+test("the watch list hides No change and keeps warning rows", async () => {
+  familyNetwork({
+    "GET /trends": () => ({
+      reportCount: 2,
+      categories: [],
+      markers: [marker(1)],
+      attention: [{ ...watch(1), value: 100, direction: "stable" }, watch(2)],
+      latestConflictKeys: ["marker_1", "marker_2"],
+      attentionConflicts: [
+        { markerKey: "marker_1", current: { date: watch(1).date, readings: [] } },
+      ],
+    }),
+  });
+  await renderApp("/trends");
+
+  const [conflict, worsening] = await screen.findAllByTestId("watch-row");
+  expect(within(conflict!).getByText(common.status.risk)).toBeTruthy();
+  expect(within(conflict!).queryByText(/No change/)).toBeNull();
+  expect(screen.getByText(text.conflict).closest("a")).toBeNull();
+  expect(within(worsening!).getByText(/Worsening, \+20 since/)).toBeTruthy();
+  expect(within(worsening!).queryByText(text.conflict)).toBeNull();
+});
+
+test.each([
+  { values: [150, 72], selectedRisk: false },
+  { values: [72, 150], selectedRisk: true },
+])("the optimal filter includes earlier ECG readings $values", async ({ values, selectedRisk }) => {
+  const [value] = values;
+  const optimal = { reportId: "earlier", value: 72, status: "optimal", unit: "bpm", labName: null };
+  const risk = { ...optimal, value: 150, status: "risk" };
+  const heartRate = {
+    ...marker(1),
+    markerKey: "heart_rate",
+    name: "Heart rate",
+    unit: "bpm",
+    points: [
+      {
+        ...risk,
+        value,
+        status: selectedRisk ? "optimal" : "risk",
+        collectedAt: "2024-03-09",
+        conflict: { unit: "bpm", readings: [optimal], ...(selectedRisk && { primary: risk }) },
+      },
+      { ...risk, reportId: "latest", collectedAt: "2025-03-29" },
+    ],
+  };
+  familyNetwork({ "GET /trends": () => ({ ...list, markers: [heartRate, marker(2)] }) });
+  await renderApp("/trends?status=optimal");
+
+  expect(await screen.findByRole("link", { name: /Heart rate.*Risk/ })).toBeTruthy();
+  expect(screen.getByText(text.earlierConflict)).toBeTruthy();
+  for (const name of [/72.*Optimal/, /150.*Risk/]) {
+    expect(screen.getByRole("link", { name }).getAttribute("href")).toBe("/reports/earlier");
+  }
+});
+
+test("the Trends header uses the singular for one report", async () => {
+  familyNetwork({
+    "GET /trends": () => ({
+      reportCount: 1,
+      categories: [],
+      markers: [],
+      conflictMarkers: [marker(1)],
+      attention: [],
+    }),
+  });
+  await renderApp("/trends");
+
+  expect(await screen.findByText("1 marker, 1 report")).toBeTruthy();
+});

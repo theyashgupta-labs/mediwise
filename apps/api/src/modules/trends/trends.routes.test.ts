@@ -20,6 +20,7 @@ const store = vi.hoisted(() => {
     id: string;
     profileId: string;
     collectedAt: string;
+    createdAt?: Date;
     labName?: string | null;
     verdict?: string;
     episodeName?: string | null;
@@ -37,6 +38,8 @@ const store = vi.hoisted(() => {
     calibratedLow?: number | null;
     calibratedHigh?: number | null;
     labName?: string | null;
+    source?: "study" | "lab";
+    performedAt?: string | null;
   };
   const reports: Report[] = [];
   const rows: Row[] = [];
@@ -46,7 +49,7 @@ const store = vi.hoisted(() => {
     episodeName: null,
     fileName: `${report.id}.pdf`,
     ...report,
-    createdAt: new Date(`${report.collectedAt}T00:00:00Z`),
+    createdAt: report.createdAt ?? new Date(`${report.collectedAt}T00:00:00Z`),
     score: 70,
     tier: "gold" as const,
   });
@@ -54,7 +57,11 @@ const store = vi.hoisted(() => {
     owner === "alice"
       ? reports
           .filter((report) => report.profileId === profileId)
-          .sort((a, b) => a.collectedAt.localeCompare(b.collectedAt))
+          .sort(
+            (a, b) =>
+              a.collectedAt.localeCompare(b.collectedAt) ||
+              header(a).createdAt.getTime() - header(b).createdAt.getTime(),
+          )
       : [];
   return {
     reports,
@@ -1051,3 +1058,467 @@ test.each(["wbc_count", "neutrophils_abs"])(
     expect((await json(`/trends?profileId=${ids.profile}`)).body.markers).toMatchObject([expected]);
   },
 );
+
+test.each([
+  { values: [72, 150], primary: 72, status: "optimal", direction: "stable" },
+  { values: [150, 72], primary: 150, status: "risk", direction: "improving" },
+] as const)("$values keeps the first reading in Trends and Compare", async (row) => {
+  const { values, primary, status, direction } = row;
+  store.rows.push(
+    ...values.map((value) => ({
+      markerKey: "heart_rate",
+      unit: "bpm",
+      reportId: ids.first,
+      value,
+      status: value === 150 ? ("risk" as const) : ("optimal" as const),
+    })),
+    {
+      markerKey: "heart_rate",
+      unit: "bpm",
+      reportId: ids.second,
+      value: 72,
+      status: "optimal",
+      calibratedLow: 60,
+      calibratedHigh: 100,
+    },
+  );
+  const detail = (await json(`/trends/heart_rate?profileId=${ids.profile}`)).body;
+  const [point] = detail.points as { conflict?: unknown }[];
+  expect(point).toMatchObject({ reportId: ids.first, value: primary, status, sameDay: [] });
+  expect(detail.direction).toBe(direction);
+  expect(detail.conflicting).toBeUndefined();
+  expect(detail.conflictDirection).toBeNull();
+  expect(point?.conflict).toEqual({
+    unit: "bpm",
+    readings: [
+      {
+        reportId: ids.first,
+        value: values[1],
+        unit: "bpm",
+        status: status === "optimal" ? "risk" : "optimal",
+        labName: "Lab",
+      },
+    ],
+  });
+
+  const comparison = (await json(`/compare?a=${ids.first}&b=${ids.second}`)).body;
+  const rows = (comparison.groups as { rows: { markerKey: string }[] }[]).flatMap(
+    (group) => group.rows,
+  );
+  expect(rows.find(({ markerKey }) => markerKey === "heart_rate")).toMatchObject({
+    valueA: primary,
+    valueB: 72,
+    verdictChange: status === "optimal" ? "same" : "improved",
+  });
+  const earlier = await json(`/compare/earlier?reportId=${ids.second}`);
+  expect(earlier.body).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ markerKey: "heart_rate", reportId: ids.first, value: primary }),
+    ]),
+  );
+});
+
+test.each([
+  { unit: "bpm", status: "risk", primary: 72, primaryStatus: "optimal", conflict: true },
+  { unit: "bpm", status: "risk", primary: 105, primaryStatus: "watch", conflict: true },
+  { unit: "Hz", status: "risk", primary: 72, primaryStatus: "optimal", conflict: false },
+  { unit: "bpm", status: null, primary: 72, primaryStatus: "optimal", conflict: false },
+] as const)("$status in $unit against $primaryStatus has conflict $conflict", async (row) => {
+  const { unit, status, primary, primaryStatus, conflict } = row;
+  store.reports.push({
+    id: ids.third,
+    profileId: ids.profile,
+    collectedAt: "2025-07-10",
+    createdAt: new Date("2025-07-10T10:00:00Z"),
+  });
+  const marker = { markerKey: "heart_rate", unit: "bpm" };
+  store.rows.push(
+    { ...marker, reportId: ids.first, value: 150, status: "risk" },
+    { ...marker, reportId: ids.second, value: 150, unit, status },
+    { ...marker, reportId: ids.third, value: primary, status: primaryStatus },
+  );
+  const { body } = await json(`/trends/heart_rate?profileId=${ids.profile}`);
+  const point = (body.points as { conflict?: unknown }[]).at(-1);
+  expect(point).toMatchObject({
+    reportId: ids.third,
+    value: primary,
+    status: primaryStatus,
+    sameDay:
+      unit === "bpm"
+        ? [{ reportId: ids.second, value: 150, labName: "Lab", status: status ?? "unknown" }]
+        : [],
+  });
+  expect(body.conflicting).toBe(conflict ? true : undefined);
+  if (conflict) {
+    expect(point?.conflict).toEqual({
+      unit: "bpm",
+      readings: [{ reportId: ids.second, value: 150, unit, status, labName: "Lab" }],
+    });
+  } else {
+    expect(point?.conflict).toBeUndefined();
+  }
+});
+
+test("Trends adds a single-day conflict without changing the legacy markers", async () => {
+  const row = { markerKey: "heart_rate", reportId: ids.second, unit: "bpm" };
+  store.rows.push({ ...row, value: 72, status: "optimal" });
+  const base = (await json(`/trends?profileId=${ids.profile}`)).body;
+  store.rows.push({ ...row, value: 150, status: "risk" });
+  const { body } = await json(`/trends?profileId=${ids.profile}`);
+  expect(body.markers).toEqual(base.markers);
+  expect(body.categories).toEqual(base.categories);
+  expect(body.conflictMarkers).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        markerKey: "heart_rate",
+        conflicting: true,
+        suggestion: expect.stringContaining("Keep your current habits"),
+        conflictSuggestion: expect.stringContaining("Ask your doctor which reading to use"),
+        points: [
+          expect.objectContaining({
+            value: 72,
+            status: "optimal",
+            conflict: {
+              unit: "bpm",
+              readings: [
+                { reportId: ids.second, value: 150, unit: "bpm", status: "risk", labName: "Lab" },
+              ],
+            },
+          }),
+        ],
+      }),
+    ]),
+  );
+});
+
+test.each([
+  { study: "alternative", performedAt: "2025-07-09", conflict: false },
+  { study: "alternative", performedAt: "2025-07-10", conflict: true },
+  { study: "primary", performedAt: "2025-07-09", conflict: false },
+  { study: "primary", performedAt: "2025-07-10", conflict: true },
+  { study: "primary", performedAt: null, conflict: true },
+])("a $study study dated $performedAt has conflict $conflict", async (row) => {
+  const { study, performedAt, conflict } = row;
+  store.reports.push({
+    id: ids.third,
+    profileId: ids.profile,
+    collectedAt: "2025-07-10",
+    createdAt: new Date("2025-07-10T12:00:00Z"),
+  });
+  const marker = { markerKey: "heart_rate", unit: "bpm" };
+  const timing = { source: "study" as const, performedAt };
+  store.rows.push(
+    {
+      ...marker,
+      reportId: ids.second,
+      value: 105,
+      status: "watch",
+      ...(study === "alternative" && timing),
+    },
+    {
+      ...marker,
+      reportId: ids.third,
+      value: 72,
+      status: "optimal",
+      ...(study === "primary" && timing),
+    },
+  );
+  const { body } = await json(`/trends/heart_rate?profileId=${ids.profile}`);
+  expect(body.conflicting).toBe(conflict ? true : undefined);
+  expect(body.points).toMatchObject([{ value: 72, status: "optimal" }]);
+});
+
+test("a primary without a status does not make a conflict", async () => {
+  store.reports.push({
+    id: ids.third,
+    profileId: ids.profile,
+    collectedAt: "2025-07-10",
+    createdAt: new Date("2025-07-10T12:00:00Z"),
+  });
+  const marker = { markerKey: "heart_rate", unit: "bpm" };
+  store.rows.push(
+    { ...marker, reportId: ids.second, value: 105, status: "watch" },
+    { ...marker, reportId: ids.third, value: 72, status: null },
+  );
+  const { body } = await json(`/trends/heart_rate?profileId=${ids.profile}`);
+  expect(body.conflicting).toBeUndefined();
+  expect(body.points).toMatchObject([{ value: 72, status: "unknown" }]);
+});
+
+test("an unassessed primary keeps the evidence from two assessed readings", async () => {
+  store.reports.push({
+    id: ids.third,
+    profileId: ids.profile,
+    collectedAt: "2025-07-10",
+    createdAt: new Date("2025-07-10T12:00:00Z"),
+  });
+  const marker = { markerKey: "heart_rate", unit: "bpm" };
+  store.rows.push(
+    { ...marker, reportId: ids.second, value: 105, status: "watch" },
+    { ...marker, reportId: ids.second, value: 150, status: "risk" },
+    { ...marker, reportId: ids.third, value: 72, status: null },
+  );
+  const { body } = await json(`/trends/heart_rate?profileId=${ids.profile}`);
+  expect(body).toMatchObject({
+    conflicting: true,
+    points: [
+      {
+        reportId: ids.third,
+        value: 72,
+        status: "unknown",
+        conflict: {
+          readings: [
+            { reportId: ids.second, value: 105, status: "watch" },
+            { reportId: ids.second, value: 150, status: "risk" },
+          ],
+        },
+      },
+    ],
+  });
+});
+
+test("a disputed first-day fasting glucose suppresses the base improvement", async () => {
+  const glucose = {
+    markerKey: "glucose_fasting",
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  store.rows.push(
+    { ...glucose, reportId: ids.first, value: 160, status: "risk" },
+    { ...glucose, reportId: ids.first, value: 90, status: "optimal" },
+    { ...glucose, reportId: ids.second, value: 102, status: "watch" },
+  );
+  const { body } = await json(`/trends/glucose_fasting?profileId=${ids.profile}`);
+  expect(body).toMatchObject({
+    direction: "improving",
+    conflictDirection: null,
+    points: [{ value: 160, conflict: { readings: [{ value: 90 }] } }, { value: 102 }],
+  });
+  expect(body.conflicting).toBeUndefined();
+  expect(body.suggestion).toContain("moves toward your optimal range");
+  expect(body.conflictSuggestion).toContain("The earlier readings do not agree.");
+});
+
+test("90 optimal before 160 risk keeps 90 in Trends and flags the watch comparison", async () => {
+  const marker = {
+    markerKey: "glucose_fasting",
+    unit: "mg/dL",
+    calibratedLow: 70,
+    calibratedHigh: 99,
+  };
+  store.rows.splice(0, store.rows.length);
+  store.rows.push(
+    { ...marker, reportId: ids.first, value: 90, status: "optimal" },
+    { ...marker, reportId: ids.first, value: 160, status: "risk" },
+    { ...marker, reportId: ids.second, value: 102, status: "watch" },
+  );
+
+  const detail = (await json(`/trends/glucose_fasting?profileId=${ids.profile}`)).body;
+  expect(detail).toMatchObject({
+    direction: "worsening",
+    conflictDirection: null,
+    points: [
+      {
+        value: 90,
+        status: "optimal",
+        conflict: { readings: [{ value: 160, status: "risk", labName: "Lab" }] },
+      },
+      { value: 102, status: "watch" },
+    ],
+  });
+  const list = (await json(`/trends?profileId=${ids.profile}`)).body;
+  expect(list.markers).toEqual([detail]);
+  expect(list.attention).toMatchObject([
+    { markerKey: "glucose_fasting", value: 102, status: "watch", previous: { value: 160 } },
+  ]);
+  expect(list.attentionConflictKeys).toEqual(["glucose_fasting"]);
+});
+
+test("a vitamin D disagreement keeps the supplement precaution", async () => {
+  const marker = {
+    markerKey: "vitamin_d",
+    unit: "ng/mL",
+    calibratedLow: 30,
+    calibratedHigh: 100,
+  };
+  store.reports.push({
+    id: ids.third,
+    profileId: ids.profile,
+    collectedAt: "2025-07-10",
+    createdAt: new Date("2025-07-10T12:00:00Z"),
+  });
+  store.rows.push(
+    { ...marker, reportId: ids.first, value: 8, status: "risk" },
+    { ...marker, reportId: ids.second, value: 40, status: "optimal" },
+    { ...marker, reportId: ids.third, value: 25, status: "watch" },
+  );
+  const { body } = await json(`/trends/vitamin_d?profileId=${ids.profile}`);
+  expect(body).toMatchObject({
+    direction: "improving",
+    conflicting: true,
+    suggestion: expect.stringContaining("Ask if a supplement"),
+    points: [{ value: 8 }, { value: 25, conflict: { readings: [{ value: 40 }] } }],
+  });
+  expect(body.conflictSuggestion).toContain("Ask your doctor which reading to use");
+  expect(body.conflictSuggestion).toContain("Do not start a supplement on your own.");
+  expect(body.conflictSuggestion).not.toContain("Ask if a supplement");
+});
+
+test("conflict fields leave the legacy detail, Compare and earlier values intact", async () => {
+  const latest = { reportId: ids.second, markerKey: "heart_rate", unit: "bpm" };
+  store.rows.push(
+    { ...latest, reportId: ids.first, value: 150, status: "risk" },
+    { ...latest, value: 72, status: "optimal" },
+  );
+  const detailUrl = `/trends/heart_rate?profileId=${ids.profile}`;
+  const compareUrl = `/compare?a=${ids.first}&b=${ids.second}`;
+  const earlierUrl = `/compare/earlier?reportId=${ids.second}`;
+  const before = await Promise.all([json(detailUrl), json(compareUrl), json(earlierUrl)]);
+  store.rows.push({ ...latest, value: 105, status: "watch" });
+  const after = await Promise.all([json(detailUrl), json(compareUrl), json(earlierUrl)]);
+
+  const legacy = (body: Record<string, unknown>) => ({
+    ...body,
+    conflictSuggestion: undefined,
+    conflicting: undefined,
+    points: (body.points as Record<string, unknown>[]).map((point) => ({
+      ...point,
+      conflict: undefined,
+    })),
+  });
+  expect(legacy(after[0]!.body)).toEqual(legacy(before[0]!.body));
+  expect(after.slice(1)).toEqual(before.slice(1));
+  expect(after[0]!.body.conflictSuggestion).toContain("Ask your doctor which reading to use");
+  expect(JSON.stringify(after[0]!.body)).not.toContain('"source"');
+  expect(JSON.stringify(after[0]!.body)).not.toContain("performedAt");
+});
+
+const heartRateReadings = {
+  optimal: 72,
+  watch: 105,
+  risk: 150,
+};
+const statusOrders = [
+  ["risk", "optimal"],
+  ["optimal", "risk"],
+  ["risk", "watch"],
+  ["watch", "risk"],
+  ["watch", "optimal"],
+  ["optimal", "watch"],
+] as const;
+const disagreementCases = (["first", "last"] as const).flatMap((day) =>
+  (["one report", "two reports", "study"] as const).flatMap((source) =>
+    statusOrders.map(([primary, alternative]) => ({ day, source, primary, alternative })),
+  ),
+);
+
+test.each(disagreementCases)(
+  "$day day in $source with $primary then $alternative keeps its legacy result and shows conflict",
+  async ({ day, source, primary, alternative }) => {
+    const onFirst = day === "first";
+    const marker = {
+      markerKey: "heart_rate",
+      unit: "bpm",
+      calibratedLow: source === "study" ? null : 60,
+      calibratedHigh: source === "study" ? null : 100,
+      source: source === "study" ? ("study" as const) : ("lab" as const),
+    };
+    const dayReport = store.reports[onFirst ? 0 : 1]!;
+    const primaryReportId = source === "two reports" ? ids.third : dayReport.id;
+    if (source === "two reports") {
+      store.reports.push({
+        ...dayReport,
+        id: primaryReportId,
+        createdAt: new Date(`${dayReport.collectedAt}T12:00:00Z`),
+      });
+    }
+    const other = {
+      ...marker,
+      reportId: onFirst ? ids.second : ids.first,
+      value: heartRateReadings.watch,
+      status: "watch" as const,
+    };
+    const kept = { ...marker, reportId: primaryReportId, value: heartRateReadings[primary] };
+    const added = { ...marker, reportId: dayReport.id, value: heartRateReadings[alternative] };
+    store.rows.push(other, { ...kept, status: primary }, { ...added, status: primary });
+
+    const url = `/trends/heart_rate?profileId=${ids.profile}`;
+    const before = (await json(url)).body;
+    const basePoints = before.points as { sameDay: { status: string }[] }[];
+    const index = onFirst ? 0 : 1;
+    if (source === "two reports") basePoints[index]!.sameDay[0]!.status = alternative;
+    store.rows[store.rows.length - 1] = { ...added, status: alternative };
+    const { body } = await json(url);
+    const after = { ...body };
+    const points = body.points as Record<string, unknown>[];
+    const point = points[index]!;
+    const evidence = point.conflict as {
+      primary?: { value: number; status: string; reportId: string };
+      readings: { value: number; status: string; reportId: string }[];
+    };
+    expect(point).toMatchObject({ status: primary, value: kept.value, reportId: primaryReportId });
+    expect(evidence).toBeDefined();
+    expect([evidence.primary ?? point, ...evidence.readings]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ reportId: primaryReportId, value: kept.value, status: primary }),
+        expect.objectContaining({
+          reportId: dayReport.id,
+          value: added.value,
+          status: alternative,
+        }),
+      ]),
+    );
+    expect(onFirst ? body.conflictDirection : body.conflicting).toBe(onFirst ? null : true);
+    expect(body.conflictSuggestion).toContain("do not agree.");
+    expect(body.conflictSuggestion).not.toMatch(/Keep your current habits|moves toward/);
+    expect(body.conflictSuggestion).toContain("Ask your doctor before you act on this.");
+    if (before.direction === "worsening" || (!onFirst && primary === "risk")) {
+      expect(body.conflictSuggestion).toContain(before.suggestion);
+    }
+
+    delete after.conflicting;
+    delete after.conflictDirection;
+    delete after.conflictSuggestion;
+    after.points = points.map((reading) => {
+      const legacy = { ...reading };
+      delete legacy.conflict;
+      return legacy;
+    });
+    expect(after).toEqual(before);
+  },
+);
+
+test("a selected study supplies its own lab and the following lab change", async () => {
+  const marker = { markerKey: "heart_rate", unit: "bpm", source: "study" as const };
+  const earlier = { ...marker, reportId: ids.first };
+  const risk = { ...earlier, value: 150, status: "risk" as const, labName: "Study Lab B" };
+  store.rows.push(
+    { ...earlier, value: 72, status: "optimal", labName: "Study Lab A" },
+    risk,
+    { ...risk },
+    { ...marker, reportId: ids.second, value: 72, status: "optimal", labName: "Study Lab A" },
+  );
+  const { body } = await json(`/trends/heart_rate?profileId=${ids.profile}`);
+  expect(body).toMatchObject({
+    labCount: 1,
+    displayLabCount: 2,
+    points: [
+      {
+        labName: "Study Lab A",
+        labChange: false,
+        value: 72,
+        displayLab: { name: "Study Lab B", change: false },
+        conflict: {
+          primary: { value: 150, status: "risk", labName: "Study Lab B" },
+          readings: [{ value: 72, status: "optimal", labName: "Study Lab A" }],
+        },
+      },
+      {
+        labName: "Study Lab A",
+        labChange: false,
+        displayLab: { name: "Study Lab A", change: true },
+      },
+    ],
+  });
+});

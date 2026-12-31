@@ -33,7 +33,12 @@ function Content({ ready, trends }: ContentProps) {
   const t = trendsMessages(useT());
   const setSearch = (patch: TrendSearch) =>
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
-  const markers = useDeferredValue(trends.data?.markers ?? null, null);
+  const data = trends.data;
+  const all = useMemo(
+    () => (data?.conflictMarkers ? [...data.markers, ...data.conflictMarkers] : data?.markers),
+    [data],
+  );
+  const markers = useDeferredValue(all ?? null, null);
   const visible = useMemo(
     () =>
       markers &&
@@ -45,10 +50,10 @@ function Content({ ready, trends }: ContentProps) {
   );
 
   if (!ready || trends.isPending) return <LoadingState variant="list" />;
-  if (!trends.data) {
+  if (!data || !all) {
     return <ErrorState message={t.list.loadError} onRetry={() => trends.refetch()} />;
   }
-  if (trends.data.reportCount < 2) {
+  if (data.reportCount < 2 && all.length === 0) {
     return (
       <EmptyState
         icon={TrendingUp}
@@ -65,27 +70,31 @@ function Content({ ready, trends }: ContentProps) {
       />
     );
   }
-  if (trends.data.markers.length === 0) {
+  if (all.length === 0) {
     return (
       <EmptyState
         icon={TrendingUp}
         title={t.list.noSharedTitle}
-        body={
-          trends.data.unchecked
-            ? uncheckedMessage(t.watch, trends.data.uncheckedCause)
-            : t.list.noSharedBody
-        }
+        body={data.unchecked ? uncheckedMessage(t.watch, data.uncheckedCause) : t.list.noSharedBody}
       />
     );
   }
 
+  const { attention, unchecked, uncheckedCause, latestConflictKeys } = data;
+  const hasConflict =
+    latestConflictKeys?.length ||
+    data.markers.some(({ conflictDirection }) => conflictDirection === null);
+  const showWatch = unchecked || attention.length > 0 || !hasConflict;
   return (
     <div className="space-y-8 md:space-y-10">
-      <WatchList
-        items={trends.data.attention}
-        unchecked={trends.data.unchecked}
-        uncheckedCause={trends.data.uncheckedCause}
-      />
+      {showWatch && (
+        <WatchList
+          items={attention}
+          unchecked={unchecked}
+          uncheckedCause={uncheckedCause}
+          conflicts={data.attentionConflicts}
+        />
+      )}
       <Section
         id="all-markers"
         title={t.list.all}
@@ -97,7 +106,7 @@ function Content({ ready, trends }: ContentProps) {
         }
       >
         <TrendControls
-          categories={trends.data.categories}
+          categories={[...data.categories, ...(data.conflictCategories ?? [])]}
           search={search}
           shown={visible?.length ?? 0}
           wide={wide}
@@ -135,14 +144,13 @@ export function TrendsContainer() {
   const { profile, profileError } = useActiveProfile();
   const trends = useTrends(profile?.id);
   const data = trends.data;
+  const markerCount = (data?.markers.length ?? 0) + (data?.conflictMarkers?.length ?? 0);
   return (
     <>
       <PageHeader
         title={t.list.title}
         description={
-          data && data.markers.length > 0
-            ? t.list.facts(data.markers.length, data.reportCount)
-            : undefined
+          data && markerCount > 0 ? t.list.facts(markerCount, data.reportCount) : undefined
         }
         actions={
           <Button asChild variant="outline">

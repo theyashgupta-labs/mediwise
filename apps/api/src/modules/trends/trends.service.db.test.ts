@@ -4,12 +4,19 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, expect, test } from "vitest";
 import { db } from "../../db/client.js";
 import { denseHistoryReports, insertDenseHistory } from "../../db/dense-history.js";
-import { reportFiles, reports, studies, studyMeasurements } from "../../db/schema.js";
+import {
+  reportFiles,
+  reportMarkers,
+  reports,
+  studies,
+  studyMeasurements,
+} from "../../db/schema.js";
 import {
   compareReports,
   getTrend,
   listEarlierValues,
   listSeries,
+  listTrends,
   verdictChange,
 } from "./trends.service.js";
 
@@ -273,7 +280,14 @@ test("the MEDI-71 repeat rule links an optimal recheck when the profile has only
   ]);
 });
 
-test("the first ECG heart rate stays on the trend when a second ECG is optimal", async () => {
+test.each([
+  { primary: 72, lab: false, performedAt: null },
+  { primary: 150, lab: false, performedAt: null },
+  { primary: 72, lab: true, performedAt: null },
+  { primary: 72, lab: true, performedAt: "2026-01-20" },
+  { primary: 72, lab: true, performedAt: "2026-01-21" },
+])("heart rate keeps legacy primary $primary with lab $lab on $performedAt", async (row) => {
+  const { primary, lab, performedAt } = row;
   const owner = randomUUID();
   const history = Array.from({ length: 20 }, (_, index) => ({
     ...dense[0]!,
@@ -288,27 +302,194 @@ test("the first ECG heart rate stays on the trend when a second ECG is optimal",
     size: 1000,
   }));
   await db.insert(reportFiles).values(files);
+  if (lab) {
+    await db.insert(reportMarkers).values(
+      seeded.reportIds.map((reportId) => ({
+        reportId,
+        markerKey: "heart_rate",
+        rawName: "Heart rate",
+        value: 72,
+        unit: "bpm",
+        status: "optimal" as const,
+        calibratedLow: 60,
+        calibratedHigh: 100,
+      })),
+    );
+  }
   const scans = files.flatMap(({ id, reportId }) =>
-    [0, 1].map((pageIndex) => ({
+    (lab ? [0] : [0, 1]).map((pageIndex) => ({
       id: randomUUID(),
       reportId,
       reportFileId: id,
       kind: "ecg" as const,
+      performedAt,
       pageIndex,
     })),
   );
   await db.insert(studies).values(scans);
   await db.insert(studyMeasurements).values(
-    scans.map(({ id, pageIndex }) => ({
-      studyId: id,
-      key: "heart_rate",
-      value: pageIndex === 0 ? 150 : 72,
-      status: pageIndex === 0 ? ("risk" as const) : ("optimal" as const),
-      unit: "bpm",
-    })),
+    scans.map(({ id, pageIndex }) => {
+      const risk = lab || (pageIndex === 0) === (primary === 150);
+      return {
+        studyId: id,
+        key: "heart_rate",
+        value: risk ? 150 : 72,
+        status: risk ? ("risk" as const) : ("optimal" as const),
+        unit: "bpm",
+      };
+    }),
   );
 
   const trend = await getTrend(owner, seeded.profileId, "heart_rate");
-  expect(trend.points.map(({ value }) => value)).toEqual(history.map(() => 150));
-  expect(trend.points.map(({ status }) => status)).toEqual(history.map(() => "risk"));
+  expect(trend.points.map(({ value }) => value)).toEqual(history.map(() => primary));
+  expect(trend.points.map(({ status }) => status)).toEqual(
+    history.map(() => (primary === 150 ? "risk" : "optimal")),
+  );
+  const point = trend.points.at(-1);
+  if (!lab) {
+    expect(point?.conflict).toMatchObject({
+      ...(primary === 72 && { primary: { value: 150, status: "risk" } }),
+      readings: [{ reportId: seeded.reportIds.at(-1), unit: "bpm", value: 72, status: "optimal" }],
+    });
+  } else if (performedAt === null || performedAt === history.at(-1)?.collectedAt) {
+    expect(point?.conflict?.readings).toEqual([
+      { reportId: seeded.reportIds.at(-1), unit: "bpm", value: 150, status: "risk", labName: null },
+    ]);
+  } else {
+    expect(point?.conflict).toBeUndefined();
+  }
+});
+
+test.each([false, true])("ECG conflict keeps both labs, risk first: %s", async (riskFirst) => {
+  const owner = randomUUID();
+  const { profileId, reportIds } = await insertDenseHistory(owner, dense.slice(0, 2));
+  const optimal = {
+    reportId: reportIds[0]!,
+    labName: "Lab A",
+    value: 72,
+    status: "optimal" as const,
+  };
+  const risk = { reportId: reportIds[0]!, labName: "Lab B", value: 150, status: "risk" as const };
+  const later = { reportId: reportIds[1]!, labName: "Lab B", value: 105, status: "watch" as const };
+  const ordered = riskFirst ? [risk, optimal, later] : [optimal, risk, later];
+  const files = ordered.map(({ reportId, labName }, pageIndex) => ({
+    id: randomUUID(),
+    reportId,
+    labName,
+    pageIndex,
+    storagePath: `${owner}/${reportId}/${pageIndex}.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  }));
+  const scans = files.map(({ id, reportId, pageIndex }) => ({
+    id: randomUUID(),
+    reportId,
+    reportFileId: id,
+    kind: "ecg" as const,
+    pageIndex,
+  }));
+  await db.insert(reportFiles).values(files);
+  await db.insert(studies).values(scans);
+  await db.insert(studyMeasurements).values(
+    ordered.map(({ value, status }, index) => ({
+      studyId: scans[index]!.id,
+      key: "heart_rate",
+      unit: "bpm",
+      value,
+      status,
+    })),
+  );
+
+  const detail = await getTrend(owner, profileId, "heart_rate");
+  expect(detail).toMatchObject({
+    labCount: riskFirst ? 1 : 2,
+    mixedLabEvidence: true,
+    points: [
+      {
+        ...(riskFirst ? risk : optimal),
+        labChange: false,
+        calibratedRange: null,
+        conflict: { readings: [{ ...optimal, unit: "bpm" }] },
+      },
+      { ...later, labChange: !riskFirst, calibratedRange: null },
+    ],
+  });
+  const [first, second] = detail.points;
+  expect(first?.conflict?.primary).toEqual(riskFirst ? undefined : { ...risk, unit: "bpm" });
+  expect(detail.displayLabCount).toBe(riskFirst ? undefined : 1);
+  expect(first?.displayLab).toEqual(riskFirst ? undefined : { name: "Lab B", change: false });
+  expect(second?.displayLab).toEqual(riskFirst ? undefined : { name: "Lab B", change: false });
+  const list = await listTrends(owner, profileId);
+  expect(list.markers.find(({ markerKey }) => markerKey === "heart_rate")).toEqual(detail);
+  expect(list.attention.some(({ markerKey }) => markerKey === "heart_rate")).toBe(false);
+});
+
+test("Trends returns watch evidence for the attention dates", async () => {
+  const owner = randomUUID();
+  const dates = ["2026-01-10", "2026-01-20", "2026-01-30"];
+  const history = dates.map((collectedAt) => ({ ...dense[0]!, collectedAt, labName: "Lab B" }));
+  const { profileId, reportIds } = await insertDenseHistory(owner, history);
+  const [first, second, third] = reportIds;
+  const markerKey = "heart_rate";
+  const unit = "bpm";
+  const marker = { markerKey, rawName: "Heart rate", unit, value: 150, status: "risk" } as const;
+  await db.insert(reportMarkers).values({ ...marker, reportId: first! });
+  const readings = [
+    { reportId: second!, value: 72, unit, status: "optimal", labName: "Lab A" },
+    { reportId: second!, value: 150, unit, status: "risk", labName: "Lab B" },
+  ] as const;
+  const files = readings.map(({ reportId, labName }, pageIndex) => ({
+    id: randomUUID(),
+    reportId,
+    labName,
+    pageIndex,
+    storagePath: `${owner}/${reportId}/${pageIndex}.pdf`,
+    mime: "application/pdf",
+    size: 1000,
+  }));
+  const scans = files.map(({ id, reportId, pageIndex }) => ({
+    id: randomUUID(),
+    reportId,
+    reportFileId: id,
+    kind: "ecg" as const,
+    pageIndex,
+  }));
+  await db.insert(reportFiles).values(files);
+  await db.insert(studies).values(scans);
+  await db.insert(studyMeasurements).values(
+    readings.map(({ value, status }, index) => ({
+      studyId: scans[index]!.id,
+      key: markerKey,
+      unit,
+      value,
+      status,
+    })),
+  );
+
+  const unrelated = await listTrends(owner, profileId);
+  expect(unrelated.attention).toContainEqual(
+    expect.objectContaining({ markerKey, date: dates[0], value: 150, previous: null }),
+  );
+  expect(unrelated.latestConflictKeys).toContain(markerKey);
+  expect(unrelated.attentionConflicts).toBeUndefined();
+
+  await db.insert(reportMarkers).values({ ...marker, reportId: second! });
+  const current = await listTrends(owner, profileId);
+  expect(current.attention).toContainEqual(expect.objectContaining({ markerKey, date: dates[1] }));
+  const evidence = {
+    date: dates[1],
+    readings: [readings[1], readings[0]],
+  };
+  expect(current.attentionConflicts).toEqual([{ markerKey, current: evidence }]);
+
+  await db.insert(reportMarkers).values({ ...marker, reportId: third!, value: 170 });
+  const previous = await listTrends(owner, profileId);
+  expect(previous.attention).toContainEqual(
+    expect.objectContaining({
+      markerKey,
+      date: dates[2],
+      previous: { date: dates[1], value: 150, reportId: second },
+    }),
+  );
+  expect(previous.attentionConflicts).toEqual([{ markerKey, previous: evidence }]);
 });
