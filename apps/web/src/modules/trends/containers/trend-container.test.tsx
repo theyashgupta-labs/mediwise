@@ -143,6 +143,22 @@ test("same-day trend rows show their own dates in either order", async () => {
   await navigate("/trends");
 });
 
+test("a same-day reading from the older API uses the main point's date", async () => {
+  const primary = point("main-report", "2026-06-01", 2.1);
+  const alternative = {
+    reportId: "other-report",
+    labName: "Made-up Labs",
+    value: 2.2,
+    status: "optimal",
+  };
+  network(() => ({ ...trend, points: [{ ...primary, sameDay: [alternative] }] }), missing);
+  const { navigate } = await renderApp("/trends/tsh");
+
+  const row = await screen.findByTestId("trend-point-other-report");
+  expect(within(row).getByRole("link", { name: "1 Jun 2026" })).toBeTruthy();
+  await navigate("/trends");
+});
+
 const selfTrend = { ...trend, points: [point("self-report", "2026-09-20", 2.1)] };
 const memberTrend = { ...trend, points: [point("member-report", "2026-09-20", 3.7)] };
 const memberReviewUrl = `/year-review?profileId=${memberProfile.id}`;
