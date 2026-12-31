@@ -535,13 +535,11 @@ test.each([
     .values({ reportId, rawName: "Haemoglobin", value: 13, unit: "g/dL" })
     .returning();
   const extraction = await import("../extraction/index.js");
-  const extract = vi
-    .spyOn(extraction, "extractReport")
-    .mockResolvedValue({
-      collectedAt: extractedDate,
-      patient: { ageYears: 37 },
-      markers: [{ rawName: "Haemoglobin", value: 13.5, unit: "g/dL", pageIndex: 0 }],
-    });
+  const extract = vi.spyOn(extraction, "extractReport").mockResolvedValue({
+    collectedAt: extractedDate,
+    patient: { ageYears: 37 },
+    markers: [{ rawName: "Haemoglobin", value: 13.5, unit: "g/dL", pageIndex: 0 }],
+  });
   onTestFinished(() => extract.mockRestore());
 
   const reread = processReport(reportId, reportUsage());
