@@ -331,31 +331,46 @@ test.each([
   {
     label: "an unchecked liver baseline",
     key: "liver_length",
-    readings: [{ value: 18, status: null }, { value: 9, status: "optimal" }],
+    readings: [
+      { value: 18, status: null },
+      { value: 9, status: "optimal" },
+    ],
     direction: "stable",
   },
   {
     label: "two unchecked liver measurements",
     key: "liver_length",
-    readings: [{ value: 18, status: null }, { value: 9, status: null }],
+    readings: [
+      { value: 18, status: null },
+      { value: 9, status: null },
+    ],
     direction: "stable",
   },
   {
     label: "a spleen measurement with no catalog range",
     key: "spleen_length",
-    readings: [{ value: 14, status: null }, { value: 9, status: null }],
+    readings: [
+      { value: 14, status: null },
+      { value: 9, status: null },
+    ],
     direction: "stable",
   },
   {
     label: "a risk reading after an unchecked baseline",
     key: "liver_length",
-    readings: [{ value: 9, status: null }, { value: 18, status: "risk" }],
+    readings: [
+      { value: 9, status: null },
+      { value: 18, status: "risk" },
+    ],
     direction: "worsening",
   },
   {
     label: "two checked liver measurements",
     key: "liver_length",
-    readings: [{ value: 18, status: "risk" }, { value: 9, status: "optimal" }],
+    readings: [
+      { value: 18, status: "risk" },
+      { value: 9, status: "optimal" },
+    ],
     direction: "improving",
   },
 ] as const)("an episode reports $direction for $label", ({ key, readings, direction }) => {
