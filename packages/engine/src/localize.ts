@@ -18,6 +18,7 @@ import {
   partialCheckWarning,
   studyPageWarning,
   unreadableRangeWarning,
+  urgentRepeatWarning,
 } from "./verdict.js";
 
 const hindiCategoryLabels: Record<Category, string> = {
@@ -101,6 +102,18 @@ const hindiVerdicts: [RegExp, (...parts: string[]) => string][] = [
 export function localizeVerdict(verdict: string, locale: TextLocale): string {
   if (locale !== "hi") return verdict;
   const sentences = hindiSentences(verdict);
+  const urgent = sentences.filter((sentence) => urgentRepeatWarning.test(sentence));
+  if (urgent.length) {
+    const base = sentences.filter((sentence) => !urgentRepeatWarning.test(sentence)).join(" ");
+    return [
+      localizeVerdict(base, locale),
+      ...urgent.map((sentence) =>
+        sentence.replace(urgentRepeatWarning, "$1 के बारे में आज ही डॉक्टर से मिलें।"),
+      ),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const partial = sentences.indexOf(partialCheckWarning);
   if (partial >= 0) {
     return [

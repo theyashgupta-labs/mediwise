@@ -9,6 +9,7 @@ const fullReportAdvice = "Ask your doctor to read the full report.";
 const noneChecked = "We could not check any marker on this report against a calibrated range.";
 
 export const unreadableRangeWarning = /^Lab ranges that we could not read: (\d+)\.$/;
+export const urgentRepeatWarning = /^See a doctor today about (.+)\.$/;
 export const studyPageWarning = /^We could not check (\d+) (?:study )?pages?\.$/;
 
 function pageWarning(count: number) {
@@ -42,6 +43,7 @@ export function verdictCaveats(verdict: string): string[] {
       sentence === noneChecked ||
       sentence === partialCheckWarning ||
       sentence === doctorAdvice ||
+      urgentRepeatWarning.test(sentence) ||
       (sentence === fullReportAdvice && verdict.startsWith(noneChecked)) ||
       unreadableRangeWarning.test(sentence) ||
       studyPageWarning.test(sentence) ||
@@ -83,6 +85,7 @@ export function writeVerdict(
   bodyMass: { results: MarkerResult[]; unchecked: boolean },
   uncheckedStudyPages = 0,
   hasUrgentPrintedRepeat = false,
+  urgentRepeats: Iterable<string> = [],
 ): string {
   const statusOnly = unmappedCount === 0 && !assessed.some(({ entry }) => countsInScore(entry));
   const calculated = derived.filter(({ markerKey, status, calibrated }) => {
@@ -140,7 +143,8 @@ export function writeVerdict(
   const rangeWarning = unreadableKeys.size
     ? ` Lab ranges that we could not read: ${unreadableKeys.size}.`
     : "";
-  const warnings = rangeWarning + pageWarning(uncheckedStudyPages);
+  const urgent = [...urgentRepeats].map((row) => ` See a doctor today about ${row}.`).join("");
+  const warnings = rangeWarning + urgent + pageWarning(uncheckedStudyPages);
   if (checked.size === 0) {
     const withheldBmi = [...bodyMass.results, ...calculated].some(
       (result) => result.markerKey === "bmi" && result.status === "unknown" && result.calibrated,

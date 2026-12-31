@@ -9,9 +9,10 @@ import {
   type Normalised,
   normaliseValues,
   round,
+  sameScale,
 } from "./normalise.js";
 import { buildDoctorQuestions, runPatterns } from "./patterns/run-patterns.js";
-import { rankMoveFirst, toMoveFirst } from "./rank.js";
+import { rankMoveFirst, toMoveFirst, withUnit } from "./rank.js";
 import { scorePanel } from "./score.js";
 import { assess, type Assessed, urgentLimit, whiteCellRank } from "./status.js";
 import type {
@@ -220,6 +221,40 @@ function canTakeOver(current: EngineValue, repeat: EngineValue) {
   return repeatPanels.has(heading);
 }
 
+const warningPanels = new Set([
+  ...repeatPanels,
+  "cbc with esr",
+  "haematology report",
+  "hematology report",
+  "complete haemogram",
+  "complete hemogram",
+]);
+
+function canWarn({ rawName, panel }: EngineValue, key: string) {
+  if (!isBloodSample(rawName, panel)) return false;
+  if (key !== "systolic_bp" && key !== "diastolic_bp") {
+    if (/\b(?:u|ur|excretion|24[\s-]*(?:hrs?|hours?|h))\b/i.test(rawName)) return false;
+    if (!key.startsWith("glucose_") && /\b(?:random|spot)\b/i.test(rawName)) return false;
+  }
+  if (key === "calcium") {
+    const name = rawName.normalize("NFKC");
+    const ionised = /\b(?:i|ica|free|ion|ionic|ionized|ionised)\b|\bi?ca\s*(?:2\s*\+|\+\s*[2+])/i;
+    if (!/\btotal\b/i.test(name) && ionised.test(name)) return false;
+  }
+  if (!panel?.trim()) return true;
+  const heading = panel
+    .trim()
+    .toLowerCase()
+    .replace(/(?<=.)\(\s*(?:cbc|kft|rft|lft|serum|blood)\s*\)$/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return warningPanels.has(heading);
+}
+
+function warningLabel(text: string) {
+  return text.trim().replace(/\.\s+/g, ".").replace(/\s+/g, " ");
+}
+
 /** Check printed flags across the entire lab panel before choosing one result per marker. */
 function assessLabs(input: EngineInput) {
   const { normalised, unmapped, repeats, doubtfulUnmapped, flaggedUnmapped } = normaliseForProfile(
@@ -408,6 +443,28 @@ function assessLabs(input: EngineInput) {
       true,
     );
   }
+  const urgentRepeats = new Map<string, string>();
+  for (const [index, { entry, result }] of repeated.entries()) {
+    const risk = printedRisks.get(result) ?? result;
+    if (!urgentLimit(risk, entry)) continue;
+    const primary = assessed[positions.get(entry.key)!]!.result;
+    if (
+      urgentLimit(primary, entry) &&
+      primary.value === risk.value &&
+      sameScale(entry, primary.unit, risk.unit)
+    ) {
+      continue;
+    }
+    const source = input.values[repeats[index]!.index]!;
+    if (!canWarn(source, entry.key)) continue;
+    const unit = warningLabel(source.unit ?? "");
+    const key = JSON.stringify([entry.key, source.value, unit]);
+    if (urgentRepeats.has(key)) continue;
+    const label = warningLabel(source.rawName).replace(/\.+$/, "");
+    const name =
+      /^[\p{L}\p{N} ()+./-]+$/u.test(label) && label.split(" ").length <= 10 ? label : entry.name;
+    urgentRepeats.set(key, `${name} ${withUnit(source.value, unit)}`);
+  }
   const affected = new Set(flaggedKeys);
   for (const result of calculations.derivedResults) {
     if (result.inputs.some((key) => affected.has(key))) affected.add(result.markerKey);
@@ -423,6 +480,7 @@ function assessLabs(input: EngineInput) {
   return {
     ...calculations,
     promotedUrgent,
+    urgentRepeats,
     displaced,
     assessed,
     repeated,
@@ -452,6 +510,7 @@ export function assessReport(input: EngineInput) {
     derivedResults,
     patterns,
     promotedUrgent,
+    urgentRepeats,
     displaced,
   } = assessLabs(input);
   const scored = assessed.filter(({ entry }) => countsInScore(entry));
@@ -510,6 +569,7 @@ export function assessReport(input: EngineInput) {
       bodyMass,
       input.uncheckedStudyPages,
       repeated.some((row) => row.printed && urgentLimit(row.result, row.entry)),
+      urgentRepeats.values(),
     ),
     moveFirst: moveFirst.map(toMoveFirst),
     followUps: buildFollowUps(scored, unmeasured),
