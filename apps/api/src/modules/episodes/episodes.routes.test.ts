@@ -143,12 +143,13 @@ const store = vi.hoisted(() => {
       setReportEpisode: async (
         _owner: string,
         reportId: string,
-        episode: { id: string; date: string } | null,
+        episodeId: string | null,
         leftEpisode: (previousId: string | null | undefined) => previousId is string,
       ) => {
-        const report = reports.find((r) => r.id === reportId)!;
+        const report = reports.find((r) => r.id === reportId);
+        if (!report) return;
         const left = episodes.find((row) => row.id === report.episodeId);
-        report.episodeId = episode?.id ?? null;
+        report.episodeId = episodeId;
         const oldest = (id: string) =>
           reports
             .filter((r) => r.episodeId === id)
@@ -158,8 +159,8 @@ const store = vi.hoisted(() => {
           left.summary = null;
           left.startedOn = oldest(left.id) ?? left.startedOn;
         }
-        const target = episodes.find((row) => row.id === episode?.id);
-        if (target && episode && episode.date < target.startedOn) target.startedOn = episode.date;
+        const target = episodes.find((row) => row.id === episodeId);
+        if (target && report.date < target.startedOn) target.startedOn = report.date;
       },
       saveSummary: async (id: string, summary: Episode["summary"]) => {
         if (store.failedSaves > 0) {

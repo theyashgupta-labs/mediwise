@@ -129,7 +129,7 @@ export async function setReportEpisode(userId: string, reportId: string, episode
   const episode = await repo.findOwnedEpisode(userId, episodeId);
   if (!episode) throw notFound();
   await ownedDoneReports(userId, episode.profileId, [reportId]);
-  await repo.setReportEpisode(userId, reportId, { id: episodeId, date: report.date }, leftEpisode);
+  await repo.setReportEpisode(userId, reportId, episodeId, leftEpisode);
   return { episodeId };
 }
 

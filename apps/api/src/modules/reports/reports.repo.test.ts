@@ -60,10 +60,11 @@ test("a report skipped by the rewrite lock cannot be deleted if its job finishes
 });
 
 test("a saved read clears both texts in the report transaction", async () => {
+  const { remainingEpisodeStart } = await import("../../db/fragments.js");
   const { transaction, writes } = recordRead();
   expect(await saveReportResult("report", { score: 80 }, [], [], [])).toBe(true);
   expect(transaction).toHaveBeenCalledOnce();
-  expect(writes).toHaveLength(3);
+  expect(writes).toHaveLength(4);
   expect(writes).toEqual(
     expect.arrayContaining([
       { table: getTableName(profiles), values: { yearReviewIntro: null }, ids: ["profile"] },
@@ -72,6 +73,11 @@ test("a saved read clears both texts in the report transaction", async () => {
         table: getTableName(reports),
         values: expect.objectContaining({ status: "done" }),
         ids: ["report"],
+      },
+      {
+        table: getTableName(episodes),
+        values: { startedOn: remainingEpisodeStart },
+        ids: ["episode"],
       },
     ]),
   );

@@ -293,6 +293,7 @@ vi.mock("./reports.repo.js", () => ({
   findReportSections: async () => ({
     markers: 0,
     studies: 0,
+    hasCollectionDate: false,
     hasNarrative: false,
     hasScore: false,
   }),

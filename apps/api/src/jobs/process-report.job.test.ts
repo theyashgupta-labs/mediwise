@@ -340,7 +340,13 @@ vi.mock("../modules/credits/credits.repo.js", () => ({
 }));
 vi.mock("../modules/reports/reports.repo.js", () => ({
   findReportStatus: async () => edge.status,
-  findReportSections: async () => ({ markers: 1, studies: 0, hasNarrative: false, hasScore: true }),
+  findReportSections: async () => ({
+    markers: 1,
+    studies: 0,
+    hasCollectionDate: false,
+    hasNarrative: false,
+    hasScore: true,
+  }),
   findReportForProcessing: async (id: string) => ({
     id,
     status: edge.status,

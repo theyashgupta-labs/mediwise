@@ -182,11 +182,11 @@ export async function listEpisodeReports(episodeId: string) {
   return cipher ? rows.map((row) => ({ ...row, title: cipher.decrypt(row.title) })) : [];
 }
 
-/** Recompute episode starts after a move to undo stray early dates without moving a start past its end. */
+/** Recompute the source start and lower the destination start with the moved report date. */
 export async function setReportEpisode(
   ownerUserId: string,
   reportId: string,
-  episode: { id: string; date: string } | null,
+  episodeId: string | null,
   leftEpisode: (previousId: string | null | undefined) => previousId is string,
 ) {
   await db.transaction(async (tx) => {
@@ -195,17 +195,19 @@ export async function setReportEpisode(
       .select({ episodeId: reports.episodeId })
       .from(reports)
       .where(eq(reports.id, reportId));
-    await tx
+    const [moved] = await tx
       .update(reports)
-      .set({ episodeId: episode?.id ?? null })
-      .where(eq(reports.id, reportId));
+      .set({ episodeId })
+      .where(eq(reports.id, reportId))
+      .returning({ date: visitDate });
+    if (!moved) return;
     const left = before?.episodeId;
     if (leftEpisode(left)) await leaveEpisode(tx, left);
-    if (episode) {
+    if (episodeId) {
       await tx
         .update(episodes)
-        .set({ startedOn: sql`least(${episodes.startedOn}, ${episode.date}::date)` })
-        .where(eq(episodes.id, episode.id));
+        .set({ startedOn: sql`least(${episodes.startedOn}, ${moved.date}::date)` })
+        .where(eq(episodes.id, episodeId));
     }
   });
 }
