@@ -245,6 +245,22 @@ function openAlerts(alerts: AttentionAlert[]) {
     }));
 }
 
+export type AttentionGap = { markerKey: string; reportId: string; slot: number };
+
+/** Checks whether an unchecked reading falls between the compared reports. */
+export function gapBetween(visits: AttentionVisit[], gaps?: readonly AttentionGap[]) {
+  if (!gaps?.length) return () => false;
+  const visitOrder = new Map(visits.map(({ reportId }, index) => [reportId, index]));
+  return (key: string, previousId: string, latestId: string) => {
+    const first = visitOrder.get(previousId)!;
+    const last = visitOrder.get(latestId)!;
+    return gaps.some(({ markerKey, reportId, slot }) => {
+      const index = visitOrder.get(reportId) ?? slot - 0.5;
+      return markerKey === key && first < index && index < last;
+    });
+  };
+}
+
 /**
  * Lists what needs attention across every report of a profile: risk, then worsening, then watch.
  *
@@ -256,7 +272,7 @@ function openAlerts(alerts: AttentionAlert[]) {
 export function buildAttention(
   visits: AttentionVisit[],
   alerts: AttentionAlert[] = [],
-  gaps?: readonly { markerKey: string; reportId: string; slot: number }[],
+  gaps?: readonly AttentionGap[],
 ): AttentionItem[] {
   const held = new Set<string>();
   for (const { markers } of visits) {
@@ -278,18 +294,10 @@ export function buildAttention(
     }
     return warnings;
   });
-  if (gaps?.length) {
-    const visitOrder = new Map(visits.map(({ reportId }, index) => [reportId, index]));
-    for (const { item } of items) {
-      if (item.direction !== "improving" || !item.previous) continue;
-      const first = visitOrder.get(item.previous.reportId)!;
-      const last = visitOrder.get(item.reportId)!;
-      const between = gaps.some(({ markerKey, reportId, slot }) => {
-        const index = visitOrder.get(reportId) ?? slot - 0.5;
-        return markerKey === item.markerKey && first < index && index < last;
-      });
-      if (between) item.direction = "stable";
-    }
+  const hasGap = gapBetween(visits, gaps);
+  for (const { item } of items) {
+    if (item.direction !== "improving" || !item.previous) continue;
+    if (hasGap(item.markerKey, item.previous.reportId, item.reportId)) item.direction = "stable";
   }
   const ranked = groupOrder.flatMap((group) =>
     items

@@ -65,6 +65,57 @@ describe("buildPatternTrends", () => {
     expect(trend(visits, "iron_deficiency_anaemia")?.change).toBe("worsening");
   });
 
+  test.each([
+    [12, 10, 1, "stable"],
+    [12, 20, 1, "improving"],
+    [14, 10, 1, "cleared"],
+    [7, 10, 1, "worsening"],
+    [12, 10, undefined, "improving"],
+    [12, 10, 0, "improving"],
+    [12, 10, 2, "improving"],
+  ] as const)(
+    "iron deficiency with haemoglobin %s, ferritin %s and gap slot %s is %s",
+    (hemoglobin, iron, slot, expected) => {
+      const lowFerritin = row("ferritin", 10, "risk", [30, 150], "ng/mL");
+      const mcv = row("mcv", 70, "watch", [80, 100], "fL");
+      const status = hemoglobin === 14 ? "optimal" : hemoglobin === 7 ? "risk" : "watch";
+      const visits = [
+        visit("a", "2026-01-05", [
+          { ...lowHemoglobin, value: 8, status: "risk" },
+          lowFerritin,
+          mcv,
+        ]),
+        visit("b", "2026-03-05", [
+          { ...lowHemoglobin, value: hemoglobin, status },
+          { ...lowFerritin, value: iron },
+          mcv,
+        ]),
+      ];
+      const gaps =
+        slot === undefined ? undefined : [{ markerKey: "hemoglobin", reportId: "g", slot }];
+      const trends = buildPatternTrends(visits, undefined, gaps);
+      expect(trends.find(({ key }) => key === "iron_deficiency_anaemia")?.change).toBe(expected);
+    },
+  );
+
+  test.each([
+    [12, false, "improving"],
+    [12, true, "stable"],
+    [14, true, "stable"],
+  ] as const)("ESR recovery with CRP %s and gap %s is %s", (crp, hasGap, expected) => {
+    const esr = row("esr", 44, "risk", [0, 15], "mm/hr");
+    const visits = [
+      visit("a", "2026-01-05", [esr, highCrp]),
+      visit("b", "2026-03-05", [
+        { ...esr, value: 25, status: "watch" },
+        { ...highCrp, value: crp },
+      ]),
+    ];
+    const gaps = hasGap ? [{ markerKey: "esr", reportId: "g", slot: 1 }] : undefined;
+    const trends = buildPatternTrends(visits, undefined, gaps);
+    expect(trends.find(({ key }) => key === "inflammation_signal")?.change).toBe(expected);
+  });
+
   test("rising ESR offsets falling CRP when the ESR spelling changes", () => {
     const visits = [
       visit("a", "2026-01-05", [row("esr", 25, "watch", [0, 15], "mm/1st hr"), highCrp]),

@@ -1,6 +1,8 @@
 import {
   attentionForMarker,
+  type AttentionGap,
   type AttentionVisit,
+  gapBetween,
   isFlaggedOptimal,
   seriesOf,
 } from "../attention.js";
@@ -234,14 +236,27 @@ function improvedOnExit(condition: MatchedCondition, previous: Latest, latest: L
   return side === 0 || (side > 0 ? to < from : to > from);
 }
 
-function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previous: Latest) {
+function changeOf(
+  now: PatternMatch,
+  before: PatternMatch,
+  latest: Latest,
+  previous: Latest,
+  hasGap: ReturnType<typeof gapBetween>,
+) {
+  let uninterruptedImprovement = false;
   const moves = new Set<TrendDirection>();
   const left = new Map(before.matched.map((condition) => [condition.name, condition]));
   const entered: MatchedCondition[] = [];
   for (const condition of now.matched) {
     if (left.delete(condition.name)) {
       const move = directionOf(comparisonOf(condition, previous, latest));
-      if (move === "improving" && flaggedMove(condition, previous, latest)) continue;
+      if (move === "improving") {
+        if (flaggedMove(condition, previous, latest)) continue;
+        const { markerKey } = condition;
+        const first = previous.get(markerKey)!.reportId;
+        const last = latest.get(markerKey)!.reportId;
+        uninterruptedImprovement ||= !hasGap(markerKey, first, last);
+      }
       if (move) moves.add(move);
     } else {
       entered.push(condition);
@@ -263,7 +278,7 @@ function changeOf(now: PatternMatch, before: PatternMatch, latest: Latest, previ
   if (added > removed) return "worsening";
   if (removed > added) return moves.has("worsening") ? "stable" : "improving";
   if (moves.has("worsening") && !moves.has("improving")) return "worsening";
-  if (moves.has("improving") && !moves.has("worsening")) return "improving";
+  if (uninterruptedImprovement && !moves.has("worsening")) return "improving";
   return "stable";
 }
 
@@ -321,16 +336,19 @@ function applyBloodSugarRisk(trend: PatternTrend, history: ReturnType<typeof ser
 export function buildPatternTrends(
   visits: AttentionVisit[],
   onClearance?: OnClearance,
+  gaps?: readonly AttentionGap[],
 ): PatternTrend[] {
   const readable = visits.filter(
     ({ markers }) => !markers.length || !markers.every((row) => heldCountKey(row)),
   );
-  const fallback = readable.length < visits.length ? comparePatterns(readable) : [];
-  return comparePatterns(visits, fallback, onClearance);
+  const hasGap = gapBetween(visits, gaps);
+  const fallback = readable.length < visits.length ? comparePatterns(readable, hasGap) : [];
+  return comparePatterns(visits, hasGap, fallback, onClearance);
 }
 
 function comparePatterns(
   visits: AttentionVisit[],
+  hasGap: ReturnType<typeof gapBetween>,
   priorTrends: PatternTrend[] = [],
   onClearance?: OnClearance,
 ): PatternTrend[] {
@@ -375,7 +393,7 @@ function comparePatterns(
     for (const match of matches) {
       const selected = current.get(match.key);
       const prior = before.get(match.key);
-      const ownChange = prior ? changeOf(match, prior, latest, previous) : "new";
+      const ownChange = prior ? changeOf(match, prior, latest, previous, hasGap) : "new";
       if (selected) {
         if (ownChange === "worsening") selected.change = "worsening";
         continue;
@@ -383,7 +401,7 @@ function comparePatterns(
       const earlier = full.before.get(match.key);
       let change: PatternChange | null = hasPrevious ? ownChange : null;
       if (source !== full && earlier && change !== "worsening") {
-        change = changeOf(match, earlier, latest, full.previous);
+        change = changeOf(match, earlier, latest, full.previous, hasGap);
       }
       current.set(match.key, { ...withReports(match, latest), change });
     }
