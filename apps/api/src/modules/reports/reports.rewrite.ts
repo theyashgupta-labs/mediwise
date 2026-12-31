@@ -2,6 +2,7 @@ import {
   bloodSugarCopy,
   buildFindings,
   catalogWithStudiesByKey,
+  changeNotesAtEnd,
   daysBetween,
   type FindingDraft,
   isWhiteCell,
@@ -167,7 +168,10 @@ export function rewriteHistory(
           isDeepStrictEqual(old.citedKeys, row.citedKeys) &&
           isDeepStrictEqual(old.citedStudyIds, row.citedStudyIds),
       );
-      return match ? { ...row, body: match.body } : row;
+      if (!match) return row;
+      const sameCaveat =
+        changeNotesAtEnd(match.body).unchecked === changeNotesAtEnd(row.body).unchecked;
+      return sameCaveat ? { ...row, body: match.body } : row;
     });
     return [{ id, findings: rows, doctorQuestions: rebuilt.doctorQuestions }];
   });

@@ -234,6 +234,53 @@ test("deleting a visit compares against the next most recent value that remains"
 });
 
 test.each([
+  [false, true],
+  [true, false],
+  [true, true],
+  [false, false],
+] as const)("rewrites the body when the unchecked caveat goes from %s to %s", (before, after) => {
+  const hemoglobin = (date: string, value: number, unchecked: boolean): Visit => ({
+    ...visit(date, value, "risk"),
+    markers: [
+      {
+        markerKey: "hemoglobin",
+        value,
+        status: unchecked ? null : "risk",
+        unit: "g/dL",
+        valueText: null,
+        calibratedLow: unchecked ? null : 13,
+        calibratedHigh: unchecked ? null : 17,
+      },
+    ],
+  });
+  const previous = hemoglobin("2026-01-01", 21, after);
+  const removed = { ...hemoglobin("2026-01-15", 21, before), reportId: "removed" };
+  const current = hemoglobin("2026-02-01", 8, false);
+  const history = new Map([
+    ["previous", done(previous)],
+    ["B", done(current)],
+  ]);
+  const original = buildFindings(current, [removed, previous], []);
+  const old = engineFindings(original.findings).find((row) => row.kind === "change")!;
+  const body = old.body.replace(openFindingFallback, "Keep the original explanation.");
+  const [update] = rewriteHistory(
+    removed,
+    history,
+    [{ id: "B", findings: [{ ...old, body }], doctorQuestions: original.doctorQuestions }],
+    [],
+  );
+  const next = update?.findings?.find((row) => row.kind === "change");
+  const rebuilt = buildFindings(current, [previous], []).findings.find(
+    (row) => row.kind === "change",
+  )!;
+  const fallback = "Hemoglobin got worse. Ask your doctor what could explain this change.";
+  expect(next?.title).toBe(old.title);
+  expect(next?.body).toBe(
+    before === after ? body : [fallback, rebuilt.note].filter(Boolean).join(" "),
+  );
+});
+
+test.each([
   ["before", "2025-02-09", null, false],
   ["same day", "2025-02-10", null, true],
   ["after, inside the window", "2025-02-11", null, true],

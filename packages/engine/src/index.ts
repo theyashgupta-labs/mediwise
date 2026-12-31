@@ -628,6 +628,7 @@ export {
   alertHeadline,
   alertHeadlineStart,
   buildFindings,
+  changeNotesAtEnd,
   isExtraWatch,
   maxDoctorQuestions,
   rankReportFindings,

@@ -228,6 +228,44 @@ describe("buildEpisode", () => {
     ]);
   });
 
+  test.each([
+    ["2026-01-03", "stable"],
+    ["2026-01-01", "improving"],
+  ] as const)("a superseded unchecked ESR reading on %s yields %s", (date, direction) => {
+    const esr = (
+      reportId: string,
+      date: string,
+      value: number,
+      checked = true,
+      unit = "mm/hr",
+    ): EpisodeVisit => ({
+      reportId,
+      date,
+      labName: null,
+      studies: [],
+      markers: [
+        {
+          markerKey: "esr",
+          unit,
+          value,
+          valueText: null,
+          status: checked ? "risk" : null,
+          calibratedLow: checked ? 0 : null,
+          calibratedHigh: checked ? 15 : null,
+        },
+      ],
+    });
+    const series = buildEpisode([
+      esr("A", "2026-01-02", 40),
+      esr("B", date, 35, false, date === "2026-01-01" ? "mm" : "mm/hr"),
+      esr("C", "2026-01-03", 30),
+      esr("D", "2026-01-04", 20),
+    ]).repeated;
+    expect(series).toMatchObject([
+      { direction, points: [{ value: 40 }, { value: 30 }, { value: 20 }] },
+    ]);
+  });
+
   test("an unchecked latest reading keeps only its exact unit spelling", () => {
     const series = repeated(
       { ...hb, value: 14, unit: "g/dL" },

@@ -617,14 +617,11 @@ describe("reopened findings", () => {
     ).toBeUndefined();
   });
 
-  const labCaution =
-    "Different labs measured these values, so the method may differ. Compare them with care.";
-
   test.each([
     "",
-    ` ${labCaution}`,
+    ` ${methodNote}`,
     ` ${uncheckedComparisonNote}`,
-    ` ${uncheckedComparisonNote} ${labCaution}`,
+    ` ${uncheckedComparisonNote} ${methodNote}`,
   ])("a reopened change preserves its trailing notes%s", (suffix) => {
     const body = repeat + suffix;
     expect(reopenedAlert({ ...stored, kind: "change", body }, current)?.body).toBe(

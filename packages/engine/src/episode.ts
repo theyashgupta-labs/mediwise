@@ -68,12 +68,22 @@ function flagged(status: FindingSeverity | null) {
 /** Collects every marker and study measurement of the visits, one point per visit date, the newest upload winning a date. */
 function collectPoints(visits: EpisodeVisit[]) {
   const series = new Map<string, Map<string, Point>>();
+  const displacedUnchecked = new Map<string, string[]>();
   const add = (key: string, point: Point) => {
     if (!catalogWithStudiesByKey.has(key)) return;
     const byDate = series.get(key) ?? new Map<string, Point>();
     const kept = byDate.get(point.date);
     if (kept?.reportId === point.reportId && whiteCellRank(key, kept) > whiteCellRank(key, point))
       return;
+    if (
+      kept &&
+      kept.reportId !== point.reportId &&
+      isUncheckedPrintedReading({ ...kept, markerKey: key })
+    ) {
+      const dates = displacedUnchecked.get(key) ?? [];
+      dates.push(kept.date);
+      displacedUnchecked.set(key, dates);
+    }
     series.set(key, byDate);
     byDate.set(point.date, point);
   };
@@ -86,10 +96,17 @@ function collectPoints(visits: EpisodeVisit[]) {
       }
     }
   }
-  return [...series].map(([key, byDate]) => ({ key, points: [...byDate.values()] }));
+  return [...series].map(([key, byDate]) => {
+    const points = [...byDate.values()];
+    const uncheckedDates = points
+      .filter((row) => isUncheckedPrintedReading({ ...row, markerKey: key }))
+      .map(({ date }) => date);
+    uncheckedDates.push(...(displacedUnchecked.get(key) ?? []));
+    return { key, points, uncheckedDates };
+  });
 }
 
-function repeatedMarker(key: string, all: Point[]) {
+function repeatedMarker(key: string, all: Point[], uncheckedDates: string[]) {
   const entry = catalogWithStudiesByKey.get(key)!;
   const lastRow = all.at(-1)!;
   const comparable = all.filter(
@@ -114,12 +131,7 @@ function repeatedMarker(key: string, all: Point[]) {
       (entry.category === "studies" && row.status === null) ||
       isFlaggedOptimal({ ...row, markerKey: key }),
   );
-  const unchecked = all.some(
-    (row) =>
-      row.date >= first.date &&
-      row.date <= last.date &&
-      isUncheckedPrintedReading({ ...row, markerKey: key }),
-  );
+  const unchecked = uncheckedDates.some((date) => date >= first.date && date <= last.date);
   return [
     {
       markerKey: key,
@@ -196,7 +208,9 @@ export function buildEpisode(visits: EpisodeVisit[]) {
       flaggedCount: visit.markers.filter(({ status }) => flagged(status)).length,
       studies: visit.studies.map(({ kind, bodyRegion }) => ({ kind, bodyRegion })),
     })),
-    repeated: series.flatMap(({ key, points }) => repeatedMarker(key, points)),
+    repeated: series.flatMap(({ key, points, uncheckedDates }) =>
+      repeatedMarker(key, points, uncheckedDates),
+    ),
     studies: studies.map(({ visit, study }) => ({
       studyId: study.id,
       reportId: visit.reportId,

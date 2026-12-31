@@ -375,8 +375,11 @@ export function localizeSharedText(text: string): string {
   const { note, unchecked, method } = changeNotesAtEnd(text);
   const body = note && text.endsWith(` ${note}`) ? text.slice(0, -note.length - 1) : text;
   const worse = /^(.+) got worse\. Ask your doctor what could explain this change\.$/.exec(body);
-  if (worse) {
-    const message = `${worse[1]} का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`;
+  const uncheckedFallback = unchecked && body === openFindingFallback;
+  if (worse || uncheckedFallback) {
+    const message = worse
+      ? `${worse[1]} का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`
+      : fallback;
     const uncheckedHindi = unchecked
       ? " MediWise इनमें से एक नतीजे को रेंज से नहीं जाँच सका, इसलिए यह बदलाव असली न भी हो। अपने डॉक्टर से दोनों नतीजे जाँचने को कहें।"
       : "";

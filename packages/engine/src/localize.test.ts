@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { hindiCopyProblems, markers } from "./catalog/index.js";
+import { methodNote, openFindingFallback, uncheckedComparisonNote } from "./findings.js";
 import { followUpTemplates } from "./follow-ups.js";
 import { runEngine } from "./index.js";
 import {
@@ -39,13 +40,27 @@ test("a rebuilt worsening finding translates the unchecked warning before the la
     "Hemoglobin का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।";
   const uncheckedHindi =
     "MediWise इनमें से एक नतीजे को रेंज से नहीं जाँच सका, इसलिए यह बदलाव असली न भी हो। अपने डॉक्टर से दोनों नतीजे जाँचने को कहें।";
-  const methodHindi =
-    "अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।";
+  const methodHindi = "अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।";
 
   expect(localizeSharedText(`${text} ${unchecked}`)).toBe(`${hindi} ${uncheckedHindi}`);
   expect(localizeSharedText(`${text} ${unchecked} ${method}`)).toBe(
     `${hindi} ${uncheckedHindi} ${methodHindi}`,
   );
+});
+
+test("a reopened fallback translates the caveat and optional method note in Hindi", () => {
+  const hindi = "इस रिपोर्ट में यह नतीजा है। इस नतीजे के बारे में अपने डॉक्टर से पूछें।";
+  const uncheckedHindi =
+    "MediWise इनमें से एक नतीजे को रेंज से नहीं जाँच सका, इसलिए यह बदलाव असली न भी हो। अपने डॉक्टर से दोनों नतीजे जाँचने को कहें।";
+  const methodHindi = "अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।";
+  const withCaveat = `${openFindingFallback} ${uncheckedComparisonNote}`;
+  const methodOnly = `${openFindingFallback} ${methodNote}`;
+
+  expect(localizeSharedText(withCaveat)).toBe(`${hindi} ${uncheckedHindi}`);
+  expect(localizeSharedText(`${withCaveat} ${methodNote}`)).toBe(
+    `${hindi} ${uncheckedHindi} ${methodHindi}`,
+  );
+  expect(localizeSharedText(methodOnly)).toBe(methodOnly);
 });
 
 describe("verdict", () => {
