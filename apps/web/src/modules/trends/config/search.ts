@@ -21,6 +21,10 @@ export function validateTrendsSearch(search: Record<string, unknown>): TrendSear
   };
 }
 
+export function validateTrendSearch(search: Record<string, unknown>): { profileId?: string } {
+  return { profileId: typeof search.profileId === "string" ? search.profileId : undefined };
+}
+
 export function validateCompareSearch(
   search: Record<string, unknown>,
 ): Pick<ComparisonQuery, "a" | "b"> {

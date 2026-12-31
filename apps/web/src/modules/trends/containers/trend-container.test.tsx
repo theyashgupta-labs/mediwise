@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from "node:fs";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { compile } from "tailwindcss";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
@@ -13,6 +14,7 @@ import {
   resetApp,
   selfProfile,
   switchProfile,
+  switcherText,
 } from "@/test/render-app";
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -109,6 +111,95 @@ function point(reportId: string, date: string, value: number) {
     episode: null,
   };
 }
+
+const selfTrend = { ...trend, points: [point("self-report", "2026-09-20", 2.1)] };
+const memberTrend = { ...trend, points: [point("member-report", "2026-09-20", 3.7)] };
+const memberReviewUrl = `/year-review?profileId=${memberProfile.id}`;
+const memberTrendPath = `/trends/tsh?profileId=${memberProfile.id}`;
+const selfTrendPath = `/trends/tsh?profileId=${selfProfile.id}`;
+
+test("a marker opens the reviewed profile's trend and can return to that review", async () => {
+  const requests = familyNetwork({
+    [`GET /profiles/${memberProfile.id}/year-review`]: () => ({
+      from: "2026-02-03",
+      to: "2026-09-20",
+      reportCount: 2,
+      labCount: 1,
+      score: { from: null, to: null },
+      intro: ["This review covers 2 reports."],
+      moved: [],
+      stillAtRisk: [],
+      measuredOnce: [
+        {
+          markerKey: "tsh",
+          name: "TSH",
+          unit: "µIU/mL",
+          precision: 2,
+          value: 3.7,
+          status: "watch",
+          date: "2026-09-20",
+        },
+      ],
+    }),
+    "GET /trends/tsh": ({ path }) => (path === memberTrendPath ? memberTrend : selfTrend),
+  });
+
+  await renderApp(memberReviewUrl);
+  await userEvent.click(await screen.findByRole("link", { name: "TSH" }));
+
+  expect(await screen.findByText(text.values(1, memberProfile.name))).toBeTruthy();
+  expect(within(screen.getByTestId("trend-point-member-report")).getByText("3.7")).toBeTruthy();
+  expect(requests.map(({ path }) => path)).toContain(memberTrendPath);
+  expect(requests.map(({ path }) => path)).not.toContain(selfTrendPath);
+  expect(switcherText()).toContain(selfProfile.name);
+
+  const back = within(screen.getByRole("main")).getByRole("link", {
+    name: messages.en.yearReview.title,
+  });
+  expect(back.getAttribute("href")).toBe(memberReviewUrl);
+  await userEvent.click(back);
+  expect(await screen.findByText(/^Ravi Rao · /)).toBeTruthy();
+});
+
+test("a trend waits for the owned profiles before requesting readings", async () => {
+  let resolveProfiles!: (profiles: (typeof selfProfile)[]) => void;
+  const profiles = new Promise<(typeof selfProfile)[]>((resolve) => {
+    resolveProfiles = resolve;
+  });
+  const requests = familyNetwork({
+    "GET /profiles": () => profiles,
+    "GET /trends/tsh": ({ path }) => (path === memberTrendPath ? memberTrend : selfTrend),
+  });
+
+  await renderApp(memberTrendPath);
+  expect(await within(screen.getByRole("main")).findByRole("status")).toBeTruthy();
+  expect(requests.some(({ path }) => path.startsWith("/trends/tsh?"))).toBe(false);
+
+  resolveProfiles([selfProfile, memberProfile]);
+  expect(await screen.findByText(text.values(1, memberProfile.name))).toBeTruthy();
+  expect(requests.map(({ path }) => path)).toContain(memberTrendPath);
+  expect(requests.map(({ path }) => path)).not.toContain(selfTrendPath);
+});
+
+test("a foreign profile in the address falls back to the active profile", async () => {
+  const requests = familyNetwork({ "GET /trends/tsh": () => selfTrend });
+  await renderApp("/trends/tsh?profileId=00000000-0000-4000-8000-0000000000c3");
+
+  expect(await screen.findByText(text.values(1, selfProfile.name))).toBeTruthy();
+  const trendRequests = requests.filter(({ path }) => path.startsWith("/trends/tsh?"));
+  expect(trendRequests.map(({ path }) => path)).toEqual([selfTrendPath]);
+});
+
+test("a reviewed trend without values links back to the same review", async () => {
+  network(() => selfTrend, missing);
+  await renderApp(memberTrendPath);
+
+  expect(await screen.findByText(text.emptyTitle)).toBeTruthy();
+  const back = within(screen.getByRole("main")).getByRole("link", {
+    name: messages.en.yearReview.title,
+  });
+  expect(back.getAttribute("href")).toBe(memberReviewUrl);
+});
 
 test("a trend with a change names its direction in visible text and marks only the last point with the tick", async () => {
   const worsening = {

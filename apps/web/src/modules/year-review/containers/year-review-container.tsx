@@ -64,9 +64,10 @@ export function YearReviewContainer() {
           }
         />
       )}
-      {data && (
+      {data && profile && (
         <YearReviewView
           review={data}
+          profileId={profile.id}
           writingIntro={write.pending}
           introError={writeIntro.isError}
           onWriteIntro={() => void write.run()}

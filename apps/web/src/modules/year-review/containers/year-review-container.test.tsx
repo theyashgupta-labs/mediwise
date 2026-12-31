@@ -131,7 +131,7 @@ describe.each(["en", "hi"] as const)("year in review in %s", (locale) => {
 
     const moved = screen.getByRole("region", { name: t.yearReview.moved.title });
     expect(within(moved).getByRole("link", { name: "Vitamin D" }).getAttribute("href")).toBe(
-      "/trends/vitamin_d",
+      `/trends/vitamin_d?profileId=${selfProfile.id}`,
     );
     expect(within(moved).getByText(t.yearReview.direction.improved)).toBeTruthy();
 

@@ -1,4 +1,4 @@
-export { validateCompareSearch, validateTrendsSearch } from "./config/search";
+export { validateCompareSearch, validateTrendSearch, validateTrendsSearch } from "./config/search";
 export { roundsToNoChange } from "./config/trends";
 export { CompareContainer } from "./containers/compare-container";
 export { TrendContainer } from "./containers/trend-container";
