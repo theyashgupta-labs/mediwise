@@ -17,17 +17,20 @@ type StoredSummary = { summary: Summary; owner: string; reportIds: string[]; wri
 type Job = { userId: string; outputTokens: number; draft?: true };
 const { create } = vi.hoisted(() => ({ create: vi.fn() }));
 const jobs: Job[] = [];
-const { countDraftsLastDay, insertLostUsage } = vi.hoisted(() => ({
-  countDraftsLastDay: vi.fn(
-    async (owner: string) => jobs.filter((job) => job.userId === owner && job.draft).length,
-  ),
-  insertLostUsage: vi.fn(
-    async (userId: string, tokens: { outputTokens: number; estimate?: true }) => {
-      if (tokens.estimate) return;
-      jobs.push(structuredClone({ userId, ...tokens }));
-    },
-  ),
-}));
+const { countDraftsLastDay, insertLostUsage, recordUsage } = vi.hoisted(() => {
+  async function recordUsage(userId: string, tokens: { outputTokens: number; estimate?: true }) {
+    if (tokens.estimate) return;
+    jobs.push(structuredClone({ userId, ...tokens }));
+  }
+
+  return {
+    countDraftsLastDay: vi.fn(
+      async (owner: string) => jobs.filter((job) => job.userId === owner && job.draft).length,
+    ),
+    insertLostUsage: vi.fn(recordUsage),
+    recordUsage,
+  };
+});
 const summaries = new Map<string, StoredSummary>();
 const episodeKey = "user:episode";
 
@@ -356,10 +359,9 @@ test.each([
   const generate = create.getMockImplementation()!;
   const usage = { input_tokens: 1200, output_tokens: 90 };
   if (outcome === "a successful save") {
-    const record = vi.mocked(insertLostUsage).getMockImplementation()!;
-    vi.mocked(insertLostUsage).mockImplementationOnce(async (...args) => {
+    vi.mocked(insertLostUsage).mockImplementationOnce(async (userId, tokens) => {
       await pause();
-      await record(...args);
+      await recordUsage(userId, tokens);
     });
   } else if (outcome === "the draft limit") {
     vi.mocked(countDraftsLastDay).mockImplementationOnce(async () => {
