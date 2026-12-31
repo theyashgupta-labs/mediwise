@@ -69,12 +69,15 @@ const defaultWeeks: Record<TextLocale, string> = { en: "8 to 12 weeks", hi: "8 à
 
 function pickRule(
   { markerKey, value, status, direction, optimalLow, optimalHigh }: TrendSuggestionInput,
-  supplementable: boolean,
+  entry: ReturnType<typeof catalogWithStudiesByKey.get>,
 ): Rule {
-  if (status === "unknown") return "measure";
+  if (status === "unknown") {
+    const category = entry?.category;
+    return category === "studies" || category === "vitals" ? "measureCheckup" : "measure";
+  }
   const row = { markerKey, status, calibratedLow: optimalLow, calibratedHigh: optimalHigh };
   const low = !isReversedRange(optimalLow, optimalHigh) && storedDeviation(row, value) < 0;
-  if (status !== "optimal" && low && supplementable) return "supplement";
+  if (status !== "optimal" && low && entry?.supplementable === true) return "supplement";
   if (status === "risk") return "retest";
   if (direction === "worsening") return status === "watch" ? "retestChange" : "measureChange";
   if (status === "watch") return direction === "improving" ? "closer" : "retest";
@@ -107,7 +110,7 @@ function suggestionFor(
  */
 export function trendSuggestion(input: TrendSuggestionInput, locale: TextLocale = "en"): string {
   const entry = catalogWithStudiesByKey.get(input.markerKey);
-  const rule = pickRule(input, entry?.supplementable === true);
+  const rule = pickRule(input, entry);
   return suggestionFor(input, locale, rule, entry);
 }
 
@@ -130,7 +133,7 @@ export function trendConflictSuggestion(
       : "Ask your doctor which reading to use and when to test again.";
   const conflict = `${disagreement} ${followUp}`;
   const entry = catalogWithStudiesByKey.get(input.markerKey);
-  const rule = pickRule(input, entry?.supplementable === true);
+  const rule = pickRule(input, entry);
   if (rule === "supplement" && latest) {
     return `${conflict} ${supplementPrecaution[locale]} ${doctorLine[locale]}`;
   }
