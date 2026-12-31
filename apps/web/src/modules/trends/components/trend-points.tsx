@@ -21,16 +21,14 @@ export function TrendPoints({ markerKey, category, points, unit, precision }: Tr
   const t = useT();
   const trendsText = trendsMessages(t);
   const recent = new Set<object>(points.slice(-2));
-  const rows = points
-    .toReversed()
-    .flatMap((point) => [
-      point,
-      ...point.sameDay.map((other) => ({
-        ...other,
-        date: formatReportDate(other.collectedAt, other.createdAt),
-        conflict: undefined,
-      })),
-    ]);
+  const rows = points.toReversed().flatMap((point) => [
+    point,
+    ...point.sameDay.map((other) => ({
+      ...other,
+      date: formatReportDate(other.collectedAt, other.createdAt),
+      conflict: undefined,
+    })),
+  ]);
   return (
     <div data-scroll-x data-card className="overflow-x-auto rounded-xl border bg-card">
       <table className="w-full text-left">
