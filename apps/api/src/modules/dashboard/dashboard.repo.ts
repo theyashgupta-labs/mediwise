@@ -1,4 +1,4 @@
-import { heldCountKey, isFlaggedOptimal } from "@mediwise/engine";
+import { heldCountKey, isFlaggedOptimal, type VisitMarker } from "@mediwise/engine";
 import { and, asc, count, desc, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import {
@@ -126,6 +126,7 @@ export async function listMarkerHistory(
   ownerUserId: string,
   profileId: string,
   loadedStudyIds?: string[],
+  include?: (row: VisitMarker) => boolean,
 ) {
   const scope = { reportId: reports.id, date: reportDate.as("date"), createdAt: reports.createdAt };
   const markers = db
@@ -183,7 +184,7 @@ export async function listMarkerHistory(
   const rows = await history.orderBy(sql`date, created_at, status asc nulls first`);
   return rows
     .flatMap(({ markerKey, ...row }) => (markerKey ? [{ markerKey, ...row }] : []))
-    .filter((row) => row.status || isFlaggedOptimal(row) || heldCountKey(row));
+    .filter((row) => row.status || isFlaggedOptimal(row) || heldCountKey(row) || include?.(row));
 }
 
 /** Lists the study alert findings of a profile's done reports, oldest report first. */

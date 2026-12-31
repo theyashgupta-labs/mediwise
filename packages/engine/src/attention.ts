@@ -236,6 +236,7 @@ function openAlerts(alerts: AttentionAlert[]) {
 export function buildAttention(
   visits: AttentionVisit[],
   alerts: AttentionAlert[] = [],
+  gaps?: readonly { markerKey: string; reportId: string; slot: number }[],
 ): AttentionItem[] {
   const held = new Set<string>();
   for (const { markers } of visits) {
@@ -257,6 +258,19 @@ export function buildAttention(
     }
     return warnings;
   });
+  if (gaps?.length) {
+    const visitOrder = new Map(visits.map(({ reportId }, index) => [reportId, index]));
+    for (const { item } of items) {
+      if (item.direction !== "improving" || !item.previous) continue;
+      const first = visitOrder.get(item.previous.reportId)!;
+      const last = visitOrder.get(item.reportId)!;
+      const between = gaps.some(({ markerKey, reportId, slot }) => {
+        const index = visitOrder.get(reportId) ?? slot - 0.5;
+        return markerKey === item.markerKey && first < index && index < last;
+      });
+      if (between) item.direction = "stable";
+    }
+  }
   const ranked = groupOrder.flatMap((group) =>
     items
       .filter(({ item }) => item.group === group)

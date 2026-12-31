@@ -1371,6 +1371,34 @@ test("Home shows a held count's earlier risk and the conflict on that risk's dat
   expect(conflicts?.markers).toMatchObject([{ markerKey: key, date: risk.date }]);
 });
 
+test.each([true, false])(
+  "Home uses the first row of an interleaved gap report (gap first: %s)",
+  async (gapFirst) => {
+    const first = glucoseOnly("first", "2026-06-10");
+    const last = glucoseOnly("last", "2026-06-11");
+    const gap = glucoseOnly("gap", last.date);
+    store.reports.push(last, gap, first);
+
+    const checked = banded("hemoglobin", 8, "risk", [13, 17]);
+    const unchecked = { status: null, calibratedLow: null, calibratedHigh: null };
+    const gapReport = { reportId: gap.id, date: gap.date, ...unchecked };
+    const lastReport = { reportId: last.id, date: last.date };
+    const esr = { ...marker("esr", 20, "watch"), unit: "mm/hr", ...gapReport };
+    const hb = { ...checked, value: 14, unit: "gm%", ...gapReport };
+    const held = { ...marker("wbc_count", 2, "risk"), ...lastReport, ...unchecked };
+    const history = vi.spyOn(store.repo, "listMarkerHistory").mockResolvedValueOnce([
+      { ...checked, reportId: first.id, date: first.date, unit: "gm%" },
+      ...(gapFirst ? [esr, held, hb] : [held, esr, hb]),
+      { ...checked, ...lastReport, value: 12, unit: "g/dL", status: "watch" },
+    ]);
+
+    const { attention } = await body().finally(() => history.mockRestore());
+    expect(attention).toMatchObject([
+      { markerKey: "hemoglobin", reportId: last.id, direction: gapFirst ? "stable" : "improving" },
+    ]);
+  },
+);
+
 test("a clearance replaced by HbA1c risk leaves no old glucose conflict", async () => {
   const earlier = glucoseOnly("earlier", "2026-06-10");
   const alternate = glucoseOnly("alternate", earlier.date);

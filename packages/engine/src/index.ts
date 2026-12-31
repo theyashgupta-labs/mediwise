@@ -573,6 +573,7 @@ export {
   isPrintedCountUnit,
   isPrintedSpelling,
   isReversedRange,
+  isUncheckedPrintedReading,
   isWhiteCell,
   labRangeUnitChanged,
   normaliseUnit,
