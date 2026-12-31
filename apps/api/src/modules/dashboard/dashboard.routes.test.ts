@@ -89,19 +89,19 @@ const store = vi.hoisted(() => {
           ? newestFirst()
               .toReversed()
               .filter((report) => report.status === "done")
-              .flatMap(
-                (report) =>
-                  historyRows.get(report.id)?.map((row) => ({
+              .flatMap((report) => {
+                const history = historyRows.get(report.id);
+                if (history) {
+                  return history.map((row) => ({
                     reportId: report.id,
                     date: report.date,
                     ...row,
-                  })) ??
-                  (markers.get(report.id) ?? []).flatMap(({ markerKey, ...row }) =>
-                    markerKey
-                      ? [{ reportId: report.id, date: report.date, markerKey, ...row }]
-                      : [],
-                  ),
-              )
+                  }));
+                }
+                return (markers.get(report.id) ?? []).flatMap(({ markerKey, ...row }) =>
+                  markerKey ? [{ reportId: report.id, date: report.date, markerKey, ...row }] : [],
+                );
+              })
           : [],
       listAlertFindings: async (owner: string, id: string) =>
         owned(owner, id)
