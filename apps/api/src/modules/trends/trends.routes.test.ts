@@ -1622,6 +1622,72 @@ test.each(disputedVitaminDLocales)(
   },
 );
 
+const disputedOnlyReadingCases = disputedVitaminDLocales.flatMap((copy) =>
+  ([undefined, "optimal", null] as const).flatMap((newerStatus) =>
+    [false, true].map((textFirst) => ({ ...copy, newerStatus, textFirst })),
+  ),
+);
+
+test.each(disputedOnlyReadingCases)(
+  "disputed only reading in $locale, newer status $newerStatus, text first $textFirst",
+  async ({ locale, earlier, precaution, supplement, newerStatus, textFirst }) => {
+    const markerKey = "vitamin_d";
+    const reportId = ids.second;
+    const date = "2025-02-10";
+    store.reports.splice(0, store.reports.length, {
+      id: reportId,
+      profileId: ids.profile,
+      collectedAt: date,
+    });
+    const normal = {
+      markerKey,
+      reportId,
+      value: null,
+      valueText: "Normal",
+      unit: null,
+      status: "optimal",
+    } as const;
+    const low = {
+      markerKey,
+      reportId,
+      value: 10,
+      unit: "ng/mL",
+      status: "risk",
+      calibratedLow: 30,
+      calibratedHigh: 100,
+    } as const;
+    store.rows.push(...(textFirst ? [normal, low] : [low, normal]));
+    if (newerStatus !== undefined) {
+      store.reports.push({ id: ids.third, profileId: ids.profile, collectedAt: "2025-03-10" });
+      store.rows.push({
+        ...normal,
+        reportId: ids.third,
+        status: newerStatus,
+        valueText: newerStatus ? "Normal" : "Indeterminate",
+      });
+    }
+
+    const url = `/trends/${markerKey}?profileId=${ids.profile}`;
+    expect((await json(url, "alice", locale)).status).toBe(textFirst ? 404 : 200);
+    const { status, body } = await json(`${url}&textConflicts=1`, "alice", locale);
+    const list = (await json(`/trends?profileId=${ids.profile}`, "alice", locale)).body;
+    expect(status).toBe(200);
+    expect(list.textConflictMarkers).toEqual([body]);
+    expect(body.points).toMatchObject(textFirst ? [] : [{ value: 10 }]);
+    expect(body.suggestion).toBe(textFirst ? null : `${precaution} ${doctorLine[locale]}`);
+    expect(body.textConflicts).toMatchObject([
+      {
+        date,
+        readings: [{ reportId, value: 10, status: "risk" }],
+        textReadings: [{ reportId, valueText: "Normal", status: "optimal" }],
+      },
+    ]);
+    expect(body.conflictSuggestion).toContain(precaution);
+    expect(body.conflictSuggestion).not.toContain(supplement);
+    if (newerStatus !== undefined) expect(body.conflictSuggestion).toContain(earlier);
+  },
+);
+
 const disputedLowCases = ["two dates", "clean March", "unassessed March", "four dates"] as const;
 const disputedLowOrders = disputedVitaminDLocales.flatMap((copy) =>
   disputedLowCases.flatMap((scenario) =>

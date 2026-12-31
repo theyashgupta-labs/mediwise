@@ -463,7 +463,7 @@ type Series = ReturnType<typeof toSeries>;
 
 type TextHistory = {
   latest: string;
-  latestNumeric?: string;
+  latestNumeric?: { date: string; day: StoredRow[] };
   conflicts: NonNullable<ReturnType<typeof watchConflict>>[];
 };
 
@@ -478,8 +478,8 @@ function textHistory(days?: Map<string, StoredRow[]>) {
     const date = key.slice(markerKey.length + 1);
     const history: TextHistory = histories.get(markerKey) ?? { latest: date, conflicts: [] };
     if (date > history.latest) history.latest = date;
-    if (hasNumber && (!history.latestNumeric || date > history.latestNumeric))
-      history.latestNumeric = date;
+    if (hasNumber && (!history.latestNumeric || date > history.latestNumeric.date))
+      history.latestNumeric = { date, day };
     if (day.length > 1 && hasText) {
       const conflict = watchConflict(days, markerKey, date);
       if (conflict?.textReadings) history.conflicts.push(conflict);
@@ -487,6 +487,21 @@ function textHistory(days?: Map<string, StoredRow[]>) {
     histories.set(markerKey, history);
   }
   return histories;
+}
+
+function disputedReading(day: StoredRow[]) {
+  return day
+    .flatMap((row) => {
+      const { value } = row;
+      return value !== null && Number.isFinite(value) ? [{ ...row, value }] : [];
+    })
+    .sort(
+      (a, b) =>
+        statusRank[statusOf(b)] - statusRank[statusOf(a)] ||
+        a.value - b.value ||
+        (b.calibratedLow ?? -Infinity) - (a.calibratedLow ?? -Infinity) ||
+        (a.calibratedHigh ?? Infinity) - (b.calibratedHigh ?? Infinity),
+    )[0];
 }
 
 function withSuggestion(series: Series, locale: TextLocale, history?: TextHistory) {
@@ -500,7 +515,7 @@ function withSuggestion(series: Series, locale: TextLocale, history?: TextHistor
   const latest = textConflicts?.some(({ date }) => date === history?.latest);
   const latestNumeric = history?.latestNumeric;
   const disputedValue =
-    textConflicts?.some(({ date }) => date === lastDate || date === latestNumeric) ?? false;
+    textConflicts?.some(({ date }) => date === lastDate || date === latestNumeric?.date) ?? false;
   const earlier =
     (!latest && disputedValue) || textConflicts?.some(({ date }) => date === priorDate);
   const disputed = latest || earlier;
@@ -519,9 +534,21 @@ function withSuggestion(series: Series, locale: TextLocale, history?: TextHistor
   const suggestion = input && !reassuring ? trendSuggestion(input, locale) : null;
   const conflictDate =
     latest && history && lastDate && history.latest > lastDate ? "later" : conflicting === true;
+  const fallback = !last && disputedValue && latestNumeric && disputedReading(latestNumeric.day);
+  const conflictInput =
+    input ||
+    (fallback && {
+      markerKey: series.markerKey,
+      value: fallback.value,
+      status: statusOf(fallback),
+      direction,
+      optimalLow: fallback.calibratedLow,
+      optimalHigh: fallback.calibratedHigh,
+      disputedValue,
+    });
   const conflictSuggestion =
-    input && (conflicting || earlier || series.conflictDirection === null)
-      ? trendConflictSuggestion(input, locale, conflictDate)
+    conflictInput && (conflicting || earlier || series.conflictDirection === null)
+      ? trendConflictSuggestion(conflictInput, locale, conflictDate)
       : undefined;
   const points = series.points.map((point) => {
     if (!point.flagged) return point;
