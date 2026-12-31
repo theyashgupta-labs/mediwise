@@ -1,6 +1,6 @@
 import { isFlaggedOptimal } from "./attention.js";
 import { catalogWithStudiesByKey } from "./catalog/index.js";
-import { fitsSeries } from "./normalise.js";
+import { fitsSeries, isUncheckedPrintedReading } from "./normalise.js";
 import { alertLine, rangeAlertLine } from "./patterns/study-alerts.js";
 import { cystGone, daysBetween, sameStudy } from "./sequence.js";
 import { rowTrendDirection, whiteCellRank } from "./status.js";
@@ -114,6 +114,12 @@ function repeatedMarker(key: string, all: Point[]) {
       (entry.category === "studies" && row.status === null) ||
       isFlaggedOptimal({ ...row, markerKey: key }),
   );
+  const unchecked = all.some(
+    (row) =>
+      row.date >= first.date &&
+      row.date <= last.date &&
+      isUncheckedPrintedReading({ ...row, markerKey: key }),
+  );
   return [
     {
       markerKey: key,
@@ -126,7 +132,8 @@ function repeatedMarker(key: string, all: Point[]) {
         value,
         status,
       })),
-      direction: withheld && direction === "improving" ? ("stable" as const) : direction,
+      direction:
+        (withheld || unchecked) && direction === "improving" ? ("stable" as const) : direction,
     },
   ];
 }

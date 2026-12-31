@@ -29,6 +29,25 @@ test("a rebuilt finding keeps the lab method warning in Hindi", () => {
   );
 });
 
+test("a rebuilt worsening finding translates the unchecked warning before the lab method note", () => {
+  const text = "Hemoglobin got worse. Ask your doctor what could explain this change.";
+  const unchecked =
+    "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+  const method =
+    "Different labs measured these values, so the method may differ. Compare them with care.";
+  const hindi =
+    "Hemoglobin का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।";
+  const uncheckedHindi =
+    "MediWise इनमें से एक नतीजे को रेंज से नहीं जाँच सका, इसलिए यह बदलाव असली न भी हो। अपने डॉक्टर से दोनों नतीजे जाँचने को कहें।";
+  const methodHindi =
+    "अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।";
+
+  expect(localizeSharedText(`${text} ${unchecked}`)).toBe(`${hindi} ${uncheckedHindi}`);
+  expect(localizeSharedText(`${text} ${unchecked} ${method}`)).toBe(
+    `${hindi} ${uncheckedHindi} ${methodHindi}`,
+  );
+});
+
 describe("verdict", () => {
   test("each verdict form has a Hindi form with the same numbers and the marker name as printed", () => {
     const verdicts = [

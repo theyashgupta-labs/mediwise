@@ -8,7 +8,7 @@ import {
   resultQuestion,
   type TextLocale,
 } from "./catalog/text.js";
-import { alertHeadlineStart, methodNote, openFindingFallback } from "./findings.js";
+import { alertHeadlineStart, changeNotesAtEnd, openFindingFallback } from "./findings.js";
 import { followUpTemplates } from "./follow-ups.js";
 import { isPrintedSpelling } from "./normalise.js";
 import { links, patterns } from "./patterns/catalog.js";
@@ -372,14 +372,18 @@ export function localizeSharedText(text: string): string {
   if (!text) return text;
   const fallback = "इस रिपोर्ट में यह नतीजा है। इस नतीजे के बारे में अपने डॉक्टर से पूछें।";
   if (text === openFindingFallback) return fallback;
-  const hasNote = text.endsWith(` ${methodNote}`);
-  const body = hasNote ? text.slice(0, -methodNote.length - 1) : text;
+  const { note, unchecked, method } = changeNotesAtEnd(text);
+  const body = note && text.endsWith(` ${note}`) ? text.slice(0, -note.length - 1) : text;
   const worse = /^(.+) got worse\. Ask your doctor what could explain this change\.$/.exec(body);
   if (worse) {
     const message = `${worse[1]} का नतीजा पहले से ज़्यादा खराब है। अपने डॉक्टर से पूछें कि इस बदलाव की वजह क्या हो सकती है।`;
-    return hasNote
-      ? `${message} अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।`
-      : message;
+    const uncheckedHindi = unchecked
+      ? " MediWise इनमें से एक नतीजे को रेंज से नहीं जाँच सका, इसलिए यह बदलाव असली न भी हो। अपने डॉक्टर से दोनों नतीजे जाँचने को कहें।"
+      : "";
+    const methodHindi = method
+      ? " अलग-अलग लैब ने ये वैल्यू मापी हैं। जाँच का तरीका अलग हो सकता है। ध्यान से तुलना करें।"
+      : "";
+    return message + uncheckedHindi + methodHindi;
   }
   const question = hindiQuestions.get(text);
   if (question) return question;

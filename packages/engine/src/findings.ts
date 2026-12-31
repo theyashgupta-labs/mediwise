@@ -10,7 +10,7 @@ import {
   studyMarkers,
 } from "./catalog/index.js";
 import { mergeEcg } from "./ecg.js";
-import { assessed, isPrintedSpelling } from "./normalise.js";
+import { assessed, isPrintedSpelling, isUncheckedPrintedReading } from "./normalise.js";
 import { riskQuestion, runLinks } from "./patterns/run-patterns.js";
 import { alertLine, rangeAlertLine, resolved } from "./patterns/study-alerts.js";
 import { withUnit } from "./rank.js";
@@ -64,6 +64,18 @@ export const studyKindNames: Record<string, string> = {
 };
 export const methodNote =
   "Different labs measured these values, so the method may differ. Compare them with care.";
+
+export const uncheckedComparisonNote =
+  "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+
+export function changeNotesAtEnd(text: string) {
+  const method = text.endsWith(methodNote);
+  const unchecked = text.endsWith(`${uncheckedComparisonNote}${method ? ` ${methodNote}` : ""}`);
+  const note = [unchecked && uncheckedComparisonNote, method && methodNote]
+    .filter(Boolean)
+    .join(" ");
+  return { note, unchecked, method };
+}
 
 type Draft = Omit<FindingDraft, "rank">;
 
@@ -164,6 +176,13 @@ function changeFinding(
   const a = withUnit(before.value, readingUnit(before));
   const b = withUnit(now.value, readingUnit(now));
   const [from, to] = changeDates(previous.date, current.date);
+  const unchecked = [before.row, now.row].some(isUncheckedPrintedReading);
+  const note = [
+    unchecked && uncheckedComparisonNote,
+    differentLabs(previous.labName, current.labName) && methodNote,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return {
     kind: "change",
     severity,
@@ -175,8 +194,11 @@ function changeFinding(
       `${entry.name} (${entry.key}) was ${a} with ${statusText(was)} on ${previous.date}.`,
       `It is ${b} with ${statusText(is)} on ${current.date}.`,
       `Direction: ${direction}.`,
+      ...(unchecked
+        ? ["One result could not be checked against a range. The change may not be real."]
+        : []),
     ],
-    ...(differentLabs(previous.labName, current.labName) && { note: methodNote }),
+    ...(note && { note }),
     ...(direction === "worsening" && {
       askDoctor: changeQuestion(entry.name, a, b),
     }),
@@ -423,9 +445,10 @@ export function reopenedAlert(
   }
   if (!stale) return undefined;
   const askDoctor = settlement?.state === "settled" ? undefined : markerQuestion(finding, current);
+  const { note } = changeNotesAtEnd(body);
   return {
     ...(askDoctor && { askDoctor }),
-    body: body.endsWith(methodNote) ? `${openFindingFallback} ${methodNote}` : openFindingFallback,
+    body: note ? `${openFindingFallback} ${note}` : openFindingFallback,
   };
 }
 

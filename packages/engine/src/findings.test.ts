@@ -4,6 +4,7 @@ import { coreMarkerKeys, markers } from "./catalog/index.js";
 import {
   buildFindings,
   maxDoctorQuestions,
+  methodNote,
   openFindingFallback,
   rankReportFindings,
   reopenedAlert,
@@ -13,6 +14,7 @@ import {
   restoreStoredRepeats,
   reviewStoredAlert,
   storedFindingQuestion,
+  uncheckedComparisonNote,
 } from "./findings.js";
 import { patterns as catalogPatterns } from "./patterns/catalog.js";
 import { rowTrendDirection } from "./status.js";
@@ -43,9 +45,88 @@ function statusOf(visitRows: Visit, key: string) {
 test("a risk to watch swing produces a worsening change finding", () => {
   const before = visit("2026-01-01", [marker("calcium", 14, "mg/dL", "risk", [8.6, 10.2])]);
   const after = visit("2026-02-01", [marker("calcium", 8.5, "mg/dL", "watch", [8.6, 10.2])]);
-  expect(buildFindings(after, [before], []).findings).toMatchObject([
-    { kind: "change", direction: "worsening", citedKeys: ["calcium"] },
+  expect(buildFindings(after, [before], []).findings).toStrictEqual([
+    {
+      kind: "change",
+      severity: "watch",
+      direction: "worsening",
+      title: "Calcium worsening: 14 mg/dL in Jan 2026, 8.5 mg/dL in Feb 2026",
+      citedKeys: ["calcium"],
+      citedStudyIds: [],
+      facts: [
+        "Calcium (calcium) was 14 mg/dL with risk status on 2026-01-01.",
+        "It is 8.5 mg/dL with watch status on 2026-02-01.",
+        "Direction: worsening.",
+      ],
+      askDoctor: "My Calcium went from 14 mg/dL to 8.5 mg/dL. What could explain this change?",
+      rank: 0,
+    },
   ]);
+});
+
+describe("hemoglobin change findings with unchecked readings", () => {
+  const checked = (value: number) => marker("hemoglobin", value, "g/dL", "risk", [13, 17]);
+  const unchecked = (value: number) => marker("hemoglobin", value, "g/dL", null);
+  const caution =
+    "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+
+  test.each([
+    {
+      case: "earlier reading unchecked",
+      first: unchecked(21),
+      last: checked(8),
+      lab: "Lakeview Lab",
+      note: caution,
+    },
+    {
+      case: "later reading unchecked",
+      first: checked(10),
+      last: unchecked(8),
+      lab: "Lakeview Lab",
+      note: caution,
+    },
+    {
+      case: "unchecked reading and different labs",
+      first: unchecked(21),
+      last: checked(8),
+      lab: "Hillview Lab",
+      note: `${caution} ${methodNote}`,
+    },
+    {
+      case: "both readings checked",
+      first: checked(21),
+      last: checked(8),
+      lab: "Lakeview Lab",
+      note: undefined,
+    },
+  ])("keeps the warning with $case", ({ first, last, lab, note }) => {
+    const before = visit("2026-01-01", [first]);
+    const after = visit("2026-02-01", [last], lab);
+    const askDoctor = `My Hemoglobin went from ${first.value} g/dL to 8 g/dL. What could explain this change?`;
+    const { findings, doctorQuestions } = buildFindings(after, [before], []);
+    expect(findings).toStrictEqual([
+      {
+        kind: "change",
+        severity: "risk",
+        direction: "worsening",
+        title: `Hemoglobin worsening: ${first.value} g/dL in Jan 2026, 8 g/dL in Feb 2026`,
+        citedKeys: ["hemoglobin"],
+        citedStudyIds: [],
+        facts: [
+          `Hemoglobin (hemoglobin) was ${first.value} g/dL with ${first.status ? "risk status" : "no status"} on 2026-01-01.`,
+          `It is 8 g/dL with ${last.status ? "risk status" : "no status"} on 2026-02-01.`,
+          "Direction: worsening.",
+          ...(note
+            ? ["One result could not be checked against a range. The change may not be real."]
+            : []),
+        ],
+        ...(note && { note }),
+        askDoctor,
+        rank: 0,
+      },
+    ]);
+    expect(doctorQuestions).toEqual([askDoctor]);
+  });
 });
 
 test("a lab QTc at risk has a finding and a named doctor question", () => {
@@ -536,12 +617,18 @@ describe("reopened findings", () => {
     ).toBeUndefined();
   });
 
-  test("a reopened change keeps the caution about different labs", () => {
-    const caution =
-      "Different labs measured these values, so the method may differ. Compare them with care.";
-    const body = `${repeat} ${caution}`;
+  const labCaution =
+    "Different labs measured these values, so the method may differ. Compare them with care.";
+
+  test.each([
+    "",
+    ` ${labCaution}`,
+    ` ${uncheckedComparisonNote}`,
+    ` ${uncheckedComparisonNote} ${labCaution}`,
+  ])("a reopened change preserves its trailing notes%s", (suffix) => {
+    const body = repeat + suffix;
     expect(reopenedAlert({ ...stored, kind: "change", body }, current)?.body).toBe(
-      `${fallback} ${caution}`,
+      fallback + suffix,
     );
   });
 

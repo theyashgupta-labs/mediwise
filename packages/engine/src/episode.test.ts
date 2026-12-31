@@ -178,6 +178,56 @@ describe("buildEpisode", () => {
     ]);
   });
 
+  test.each([
+    {
+      unchecked: 0,
+      direction: "stable",
+    },
+    {
+      unchecked: 1,
+      direction: "stable",
+    },
+    {
+      unchecked: 2,
+      direction: "stable",
+    },
+    {
+      unchecked: -1,
+      direction: "improving",
+    },
+  ])("ESR directions with unchecked index $unchecked", ({ unchecked, direction }) => {
+    const series = (values: number[]) =>
+      buildEpisode(
+        values.map((value, index): EpisodeVisit => {
+          const checked = index !== unchecked;
+          return {
+            reportId: String(index),
+            date: `2026-01-0${index + 1}`,
+            labName: null,
+            studies: [],
+            markers: [
+              {
+                markerKey: "esr",
+                unit: "mm/hr",
+                value,
+                valueText: null,
+                status: checked ? "risk" : null,
+                calibratedLow: checked ? 0 : null,
+                calibratedHigh: checked ? 15 : null,
+              },
+            ],
+          };
+        }),
+      ).repeated;
+
+    expect(series([40, 30, 20])).toMatchObject([
+      { direction, points: [{ value: 40 }, { value: 30 }, { value: 20 }] },
+    ]);
+    expect(series([20, 30, 40])).toMatchObject([
+      { direction: "worsening", points: [{ value: 20 }, { value: 30 }, { value: 40 }] },
+    ]);
+  });
+
   test("an unchecked latest reading keeps only its exact unit spelling", () => {
     const series = repeated(
       { ...hb, value: 14, unit: "g/dL" },
