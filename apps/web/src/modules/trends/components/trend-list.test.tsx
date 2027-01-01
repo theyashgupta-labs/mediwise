@@ -150,6 +150,7 @@ test.each([
       expect(rendered.getByText(caveat)).toBeTruthy();
       expect(link.textContent).not.toMatch(/61\.9%|10%|−13|\+2/);
       expect(rendered.queryByText(messages[locale].markers.noChange)).toBeNull();
+      expect(rendered.queryByText(messages[locale].trends.direction.stable)).toBeNull();
       expect(rendered.queryByText(messages[locale].trends.direction.improving)).toBeNull();
     }
     const worsening = within(links[0]!);

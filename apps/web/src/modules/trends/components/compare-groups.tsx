@@ -48,6 +48,7 @@ function Side({ value, status, unit, precision, badge = true }: SideProps) {
 
 function Verdict({ row, className }: { row: CompareRow; className?: string }) {
   const t = trendsMessages(useT());
+  if (row.verdictChange === "same" && row.comparisonUnchecked === true) return null;
   return (
     <span
       className={cn("block text-sm whitespace-nowrap", verdictStyles[row.verdictChange], className)}

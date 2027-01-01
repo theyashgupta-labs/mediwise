@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
@@ -112,6 +112,94 @@ function kidneyComparison() {
 
 const comparisonCaveat =
   "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+
+describe.each([
+  {
+    locale: "en",
+    unchecked: "We could not check 1 change",
+    uncheckedTwo: "We could not check 2 changes",
+  },
+  {
+    locale: "hi",
+    unchecked: "1 में बदलाव की जाँच नहीं हो सकी",
+    uncheckedTwo: "2 में बदलाव की जाँच नहीं हो सकी",
+  },
+] as const)("Compare in $locale", ({ locale, unchecked, uncheckedTwo }) => {
+  test.each(["flagged same", "unflagged same", "flagged worsened", "mixed"] as const)(
+    "shows the correct verdict and summary for %s",
+    async (kind) => {
+      const data = kidneyComparison();
+      const flaggedSame = {
+        ...row("Haemoglobin", "unknown", "optimal", "same"),
+        comparisonUnchecked: true,
+      };
+      const flaggedWorsened = {
+        ...row("Creatinine", "unknown", "risk", "worsened"),
+        comparisonUnchecked: true,
+      };
+      const checkedSame = row("Albumin", "optimal", "optimal", "same");
+      const groups = [
+        {
+          key: "kidney",
+          label: "Kidney",
+          rows: {
+            "flagged same": [flaggedSame],
+            "unflagged same": [checkedSame],
+            "flagged worsened": [flaggedWorsened],
+            mixed: [flaggedWorsened, flaggedSame, checkedSame],
+          }[kind],
+        },
+        ...(kind === "mixed"
+          ? [
+              {
+                key: "blood_count",
+                label: "Blood count",
+                rows: [{ ...flaggedSame, markerKey: "esr", name: "ESR" }],
+              },
+            ]
+          : []),
+      ];
+      const worsened = kind === "flagged worsened" || kind === "mixed" ? 1 : 0;
+      const same = kind === "mixed" ? 3 : 1 - worsened;
+      familyNetwork({
+        "GET /compare": () => ({ ...data, groups, summary: { ...data.summary, same, worsened } }),
+      });
+      await renderApp("/compare", { locale });
+
+      const t = messages[locale].trends;
+      const parts = [
+        t.summary.improved(0),
+        t.summary.worsened(worsened),
+        t.summary.same(kind === "flagged same" ? 0 : kind === "mixed" ? 1 : same),
+        t.summary.new(0),
+      ];
+      if (kind === "flagged same") parts.push(unchecked);
+      if (kind === "mixed") parts.push(uncheckedTwo);
+      const summary = await screen.findByTestId("compare-summary");
+      expect.soft(summary.textContent).toBe(parts.join(", "));
+      expect(screen.queryByRole("link", { name: flaggedSame.name })).toBeNull();
+      expect(screen.queryByRole("link", { name: checkedSame.name })).toBeNull();
+      expect(screen.queryByRole("link", { name: "ESR" })).toBeNull();
+      if (worsened) {
+        const link = screen.getByRole("link", { name: flaggedWorsened.name });
+        const verdicts = within(link.closest("tr")!).getAllByText(t.verdict.worsened);
+        expect(verdicts).toHaveLength(2);
+        expect(verdicts.every((verdict) => verdict.classList.contains("text-risk"))).toBe(true);
+      }
+
+      await userEvent.click(screen.getByTestId("compare-show"));
+      expect.soft(summary.textContent).toBe(parts.join(", "));
+      if (kind === "flagged same" || kind === "mixed") {
+        const link = screen.getByRole("link", { name: flaggedSame.name });
+        expect(within(link.closest("tr")!).queryByText(t.verdict.same)).toBeNull();
+      }
+      if (kind === "unflagged same" || kind === "mixed") {
+        const link = screen.getByRole("link", { name: checkedSame.name });
+        expect(within(link.closest("tr")!).getAllByText(t.verdict.same)).toHaveLength(2);
+      }
+    },
+  );
+});
 
 test.each(["checked", "unchecked", "fallback"])(
   "a %s comparison preserves the readings, verdict and summary across layouts",

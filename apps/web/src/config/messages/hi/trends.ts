@@ -26,6 +26,7 @@ export const trends: Messages["trends"] = {
     new: (n: number) =>
       plural("hi", n, { one: `${formatCount("hi", n)} नया`, other: `${formatCount("hi", n)} नए` }),
     gone: (n: number) => `${formatCount("hi", n)} की दोबारा जाँच नहीं हुई`,
+    unchecked: (n: number) => `${formatCount("hi", n)} में बदलाव की जाँच नहीं हो सकी`,
   },
   upload: "रिपोर्ट अपलोड करें",
   columns: {

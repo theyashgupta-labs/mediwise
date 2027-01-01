@@ -94,7 +94,7 @@ function Content() {
         <>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="font-medium" data-testid="compare-summary">
-              {summaryLine(data.summary)}
+              {summaryLine(data.summary, data.groups)}
             </p>
             <Button
               size="sm"

@@ -19,6 +19,8 @@ export const trends = {
     same: (n: number) => `${formatCount("en", n)} same`,
     new: (n: number) => `${formatCount("en", n)} new`,
     gone: (n: number) => `${formatCount("en", n)} not retested`,
+    unchecked: (n: number) =>
+      `We could not check ${plural("en", n, { one: "1 change", other: `${formatCount("en", n)} changes` })}`,
   },
   upload: "Upload a report",
   columns: {
