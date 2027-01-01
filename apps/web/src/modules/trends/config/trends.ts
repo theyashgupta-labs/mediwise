@@ -3,30 +3,12 @@ import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { markersMessages } from "@/config/messages/markers";
 import { formatValue, roundedDelta } from "@/modules/markers";
-import { uniqueLabels } from "@/modules/reports";
-import type {
-  Change,
-  CompareRow,
-  Direction,
-  ReportHeader,
-  TrendDetail,
-  TrendItem,
-  TrendSearch,
-  TrendSort,
-} from "../types";
+import type { Change, Direction, TrendDetail, TrendItem, TrendSearch, TrendSort } from "../types";
 
-export const directionStyles: Record<Direction, { text: string; badge: string }> = {
-  improving: { text: "text-optimal", badge: "bg-optimal-soft text-optimal" },
-  worsening: { text: "text-risk", badge: "bg-risk-soft text-risk" },
-  stable: { text: "text-muted-foreground", badge: "bg-muted text-muted-foreground" },
-};
-
-export const verdictStyles: Record<CompareRow["verdictChange"], string> = {
-  improved: "text-optimal",
-  worsened: "text-risk",
-  same: "text-muted-foreground",
-  new: "text-foreground",
-  gone: "text-muted-foreground",
+export const directionStyles: Record<Direction, string> = {
+  improving: "text-optimal",
+  worsening: "text-risk",
+  stable: "text-muted-foreground",
 };
 
 /** Returns the unit to print, or nothing for a ratio. */
@@ -70,6 +52,7 @@ export function displayDirection({
  *
  * @remarks
  * The change keeps at least 2 decimals, so 41.1 to 47.3 reads +6.2 even when the marker shows whole numbers.
+ * The short form uses the percent when it has one.
  */
 export function formatChange(
   change: Change,
@@ -127,21 +110,6 @@ export function sparklinePoints(values: number[], width: number, height: number)
   return values.map((value, i) => ({ x: pad + i * step, y: y(value) }));
 }
 
-/** Writes a change as its percent when it has one, else as the full change. */
-export function formatShortChange(
-  change: Change,
-  precision: number,
-  unit: string | null,
-  stable = false,
-) {
-  return formatChange(change, precision, unit, stable, true);
-}
-
-/** Counts the active Trends filters, without the category when the category row is on screen. */
-export function activeFilterCount(search: TrendSearch, withCategory: boolean) {
-  return [withCategory && search.category, search.direction, search.status].filter(Boolean).length;
-}
-
 export function conflictReadings(point: TrendItem["points"][number], earlier: boolean) {
   const { conflict, reportId, value, status, labName } = point;
   if (!conflict) return [];
@@ -159,6 +127,9 @@ export function matchesTrend(item: TrendItem, { category, direction, status }: T
     (!direction || displayDirection(item) === direction) &&
     (!status ||
       (latest?.conflict?.primary?.status ?? item.latestStatus) === status ||
+      item.textConflicts?.some(({ readings, textReadings }) =>
+        [...readings, ...(textReadings ?? [])].some((reading) => reading.status === status),
+      ) ||
       item.points.slice(-2).some((point) => {
         const readings = conflictReadings(point, point !== latest);
         return readings.some((reading) => reading.status === status);
@@ -166,6 +137,34 @@ export function matchesTrend(item: TrendItem, { category, direction, status }: T
   );
 }
 
-export function reportLabels(reports: ReportHeader[]) {
-  return uniqueLabels(reports, "compare");
+export function readingKey({
+  reportId,
+  value,
+  unit,
+  status,
+  labName,
+}: Pick<TrendItem["points"][number], "reportId" | "value" | "status" | "labName"> & {
+  unit: TrendItem["unit"];
+}) {
+  return JSON.stringify([
+    reportId,
+    value,
+    unit,
+    status,
+    labName?.trim().toLowerCase().replace(/\s+/g, " ") || null,
+  ]);
+}
+
+export function displayedValueCount({ points, unit, textConflicts }: TrendItem) {
+  if (!textConflicts?.length) return points.length;
+  const numeric = points.flatMap((point) => [
+    readingKey({ ...point, unit, ...point.conflict?.primary }),
+    ...point.sameDay.map((reading) => readingKey({ ...reading, unit })),
+    ...(point.conflict?.readings ?? []).map(readingKey),
+  ]);
+  const disputed = textConflicts.flatMap(({ readings, textReadings }) => [
+    ...readings.map(readingKey),
+    ...(textReadings ?? []),
+  ]);
+  return new Set([...numeric, ...disputed]).size;
 }

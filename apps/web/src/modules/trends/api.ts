@@ -24,13 +24,17 @@ export async function getEarlierValues(reportId: string) {
  * A 404 returns null, so the page can say the profile has no results for this marker.
  */
 export async function getTrend(profileId: string, markerKey: string) {
-  const res = await api.trends[":markerKey"].$get({ param: { markerKey }, query: { profileId } });
+  const res = await api.trends[":markerKey"].$get({
+    param: { markerKey },
+    query: { profileId, textConflicts: "1" },
+  });
   if (res.status === 404) return null;
   return request(res);
 }
 
 export async function getTrends(profileId: string) {
-  const res = await api.trends.$get({ query: { profileId } });
+  const query = { profileId, textConflicts: "1" };
+  const res = await api.trends.$get({ query });
   if (res.status === 404) return null;
   return request(res);
 }

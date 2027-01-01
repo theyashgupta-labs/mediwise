@@ -58,7 +58,7 @@ test.each([
     "GET /trends": () =>
       refresh ? pending.then(() => trends("Updated LDL")) : trends("Saved LDL"),
   });
-  const path = `/trends?profileId=${id}`;
+  const path = `/trends?profileId=${id}&textConflicts=1`;
   expect(loadTrends()).toBeUndefined();
   await waitFor(() => expect(requests.map((r) => r.path)).toEqual(["/profiles", path]));
   const page = await renderApp("/trends");
@@ -90,7 +90,7 @@ test("Trends handles a failed marker request", async () => {
   const requests = familyNetwork({
     "GET /trends": () => (failed ? problem(500) : trends("Recovered LDL")),
   });
-  const path = `/trends?profileId=${selfProfile.id}`;
+  const path = `/trends?profileId=${selfProfile.id}&textConflicts=1`;
   expect(loadTrends()).toBeUndefined();
   await waitFor(() =>
     expect(requests).toMatchObject([

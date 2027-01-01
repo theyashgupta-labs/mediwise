@@ -1,13 +1,11 @@
 import { expect, test } from "vitest";
 import type { ReportHeader, TrendDetail, TrendItem } from "../types";
-import { summaryLine } from "./comparison";
+import { activeFilterCount } from "../components/trend-controls";
+import { reportLabels, summaryLine } from "./comparison";
 import {
-  activeFilterCount,
   displayDirection,
   formatChange,
-  formatShortChange,
   matchesTrend,
-  reportLabels,
   roundsToNoChange,
   sortTrends,
   sparklinePoints,
@@ -48,9 +46,9 @@ test("a sparkline of a small change on a large value stays nearly flat", () => {
 });
 
 test("a short change prints the percent, or the full change when there is no percent", () => {
-  expect(formatShortChange({ absolute: -1, percent: -20 }, 0, "g/dL")).toBe("−20%");
-  expect(formatShortChange({ absolute: 0.3, percent: null }, 1, "ratio")).toBe("+0.3");
-  expect(formatShortChange({ absolute: 0, percent: 0 }, 0, "mg/dL")).toBe("No change");
+  expect(formatChange({ absolute: -1, percent: -20 }, 0, "g/dL", false, true)).toBe("−20%");
+  expect(formatChange({ absolute: 0.3, percent: null }, 1, "ratio", false, true)).toBe("+0.3");
+  expect(formatChange({ absolute: 0, percent: 0 }, 0, "mg/dL", false, true)).toBe("No change");
 });
 
 test("the filter count leaves out the category when the category row is on screen", () => {
@@ -133,7 +131,7 @@ test("a trend row shows only when it passes every active filter", () => {
 
 test("a short change hides the percent when the absolute change rounds to zero", () => {
   const change = { absolute: 2.344 - 2.341, percent: 0.1 };
-  expect(formatShortChange(change, 2, "µIU/mL")).toBe("No change");
+  expect(formatChange(change, 2, "µIU/mL", false, true)).toBe("No change");
 });
 
 test("a half-step change stays visible at the marker precision", () => {

@@ -27,6 +27,7 @@ export const yearReview: Messages["yearReview"] = {
     title: review("जो मार्कर अब भी जोखिम में हैं"),
     empty: review("कोई भी मार्कर लगातार जोखिम में नहीं रहा।"),
   },
+  conflicts: { numericReading: review("संख्यात्मक रीडिंग") },
   once: {
     title: "एक बार मापे गए मार्कर",
     titleOn: (date: string) => review(`${date} को एक बार मापे गए मार्कर`),

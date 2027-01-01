@@ -17,7 +17,12 @@ import { ChangeLabel } from "../components/change-label";
 import { LabNote } from "../components/lab-note";
 import { RecentTrendConflicts } from "../components/trend-conflict";
 import { TrendPoints } from "../components/trend-points";
-import { directionStyles, displayDirection, displayUnit } from "../config/trends";
+import {
+  directionStyles,
+  displayedValueCount,
+  displayDirection,
+  displayUnit,
+} from "../config/trends";
 import { useTrend } from "../hooks/use-trends";
 
 const route = getRouteApi("/_app/trends/$markerKey");
@@ -97,7 +102,7 @@ export function TrendContainer() {
     <>
       <PageHeader
         title={data.name}
-        description={t.detail.values(points.length, profile.name)}
+        description={t.detail.values(displayedValueCount(data), profile.name)}
         actions={reviewed && <BackLink profileId={reviewed.id} />}
       />
       <div className="space-y-8">
@@ -110,13 +115,13 @@ export function TrendContainer() {
                 change={data.change}
                 precision={data.precision}
                 unit={data.unit}
-                className={cn("text-base", directionStyles[direction].text)}
+                className={cn("text-base", directionStyles[direction])}
               />
             )}
             <span className="text-muted-foreground">{t.detail.sinceBefore}</span>
           </p>
         )}
-        <RecentTrendConflicts points={points} detail />
+        <RecentTrendConflicts item={data} detail />
         {suggestion && (
           <p
             data-testid="trend-detail-suggestion"
@@ -130,45 +135,50 @@ export function TrendContainer() {
             </span>
           </p>
         )}
-        <div data-card className="space-y-3 rounded-xl border bg-card p-5">
-          <ValueChart
-            key={data.markerKey}
-            currentLabel={t.columns.latest}
-            points={points.map((point, index) => ({
-              key: point.reportId,
-              current: index === points.length - 1,
-              day: point.collectedAt ?? point.createdAt,
-              date: point.date,
-              value: point.value,
-              status: point.status,
-              linked: point.linked,
-              episode: point.episode,
-              lab: {
-                name: point.labName,
-                range: point.labRange,
-                optimalRange: point.calibratedRange,
-                change: point.labChange,
-              },
-              sameDay: point.sameDay,
-            }))}
-            band={data.calibratedRange}
-            bandLabel={t.detail.band}
-            unit={displayUnit(data.unit)}
-            precision={data.precision}
-            today={new Date()}
-          />
-          <LabNote
-            labCount={data.displayLabCount ?? data.labCount}
-            mixedLabEvidence={data.mixedLabEvidence}
-          />
-        </div>
-        <TrendPoints
-          markerKey={data.markerKey}
-          category={data.category}
-          points={points}
-          unit={data.unit}
-          precision={data.precision}
-        />
+        {points.length > 0 && (
+          <>
+            <div data-card className="space-y-3 rounded-xl border bg-card p-5">
+              <ValueChart
+                key={data.markerKey}
+                currentLabel={t.columns.latest}
+                points={points.map((point, index) => ({
+                  key: point.reportId,
+                  current: index === points.length - 1,
+                  day: point.collectedAt ?? point.createdAt,
+                  date: point.date,
+                  value: point.value,
+                  status: point.status,
+                  linked: point.linked,
+                  episode: point.episode,
+                  lab: {
+                    name: point.labName,
+                    range: point.labRange,
+                    optimalRange: point.calibratedRange,
+                    change: point.labChange,
+                  },
+                  sameDay: point.sameDay,
+                }))}
+                band={data.calibratedRange}
+                bandLabel={t.detail.band}
+                unit={displayUnit(data.unit)}
+                precision={data.precision}
+                today={new Date()}
+              />
+              <LabNote
+                labCount={data.displayLabCount ?? data.labCount}
+                mixedLabEvidence={data.mixedLabEvidence}
+              />
+            </div>
+            <TrendPoints
+              markerKey={data.markerKey}
+              category={data.category}
+              points={points}
+              textConflicts={data.textConflicts}
+              unit={data.unit}
+              precision={data.precision}
+            />
+          </>
+        )}
       </div>
     </>
   );

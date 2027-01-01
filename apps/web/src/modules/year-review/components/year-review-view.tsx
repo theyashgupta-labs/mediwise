@@ -155,8 +155,8 @@ export function YearReviewView({
   const catalog = useT();
   const t = yearReviewMessages(catalog);
   const trends = trendsMessages(catalog);
-  const { score, stillAtRisk, measuredOnce } = review;
-  const { moved, conflictList, intro, showRisk } = reviewPresentation(
+  const { score, stillAtRisk } = review;
+  const { moved, conflictList, intro, showRisk, measuredOnce } = reviewPresentation(
     review,
     profileId,
     t.risk.annual,
@@ -209,7 +209,11 @@ export function YearReviewView({
         </Section>
       )}
 
-      <TrendConflictList {...conflictList} comparisonComponent={Comparison} />
+      <TrendConflictList
+        {...conflictList}
+        comparisonComponent={Comparison}
+        observationLabel={t.conflicts.numericReading}
+      />
 
       {showRisk && (
         <Section id="review-risk" title={t.risk.title} count={stillAtRisk.length || undefined}>

@@ -5,7 +5,7 @@ import { trendsMessages } from "@/config/messages/trends";
 import { cn } from "@/lib/utils";
 import { formatReportDate, MarkerValue, markerLink, studiesLink } from "@/modules/reports";
 import type { TrendDetail } from "../types";
-import { TrendConflict } from "./trend-conflict";
+import { pointDay, TrendConflict } from "./trend-conflict";
 
 type TrendPoint = TrendDetail["points"][number];
 type SameDayPoint = TrendPoint["sameDay"][number];
@@ -20,14 +20,25 @@ type TrendPointsProps = {
   })[];
   unit: string | null;
   precision: number;
+  textConflicts?: TrendDetail["textConflicts"];
 };
 
 const cell = "px-3 py-3 sm:p-4";
 
-export function TrendPoints({ markerKey, category, points, unit, precision }: TrendPointsProps) {
+export function TrendPoints({
+  markerKey,
+  category,
+  points,
+  unit,
+  precision,
+  textConflicts,
+}: TrendPointsProps) {
   const t = useT();
   const trendsText = trendsMessages(t);
-  const recent = new Set<object>(points.slice(-2));
+  const recent = new Set<object>([
+    ...points.slice(-2),
+    ...points.filter((point) => textConflicts?.some(({ date }) => date === pointDay(point))),
+  ]);
   const rows = points.toReversed().flatMap((point) => [
     point,
     ...point.sameDay.map((other) => ({

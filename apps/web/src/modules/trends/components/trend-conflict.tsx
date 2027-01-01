@@ -6,19 +6,33 @@ import { formatShortPlainDate } from "@/common/utils/date";
 import { markersMessages } from "@/config/messages/markers";
 import { trendsMessages } from "@/config/messages/trends";
 import { formatReportDate, MarkerValue } from "@/modules/reports";
-import { conflictReadings } from "../config/trends";
-import type { TrendDetail, TrendItem, Trends } from "../types";
+import { conflictReadings, readingKey } from "../config/trends";
+import type { TrendItem, Trends } from "../types";
 
-type Readings = NonNullable<TrendDetail["points"][number]["conflict"]>["readings"];
+type Day = NonNullable<TrendItem["textConflicts"]>[number];
+type Readings = Day["readings"];
+type Point = TrendItem["points"][number];
+type Observation = Omit<Readings[number], "reportId" | "labName" | "status"> & {
+  status: Point["status"];
+  date: string;
+  precision: number;
+};
 
 type TrendConflictProps = {
   readings: Readings;
+  textReadings?: Day["textReadings"];
   date?: string;
   primaryReportId?: string;
   earlier?: boolean;
 };
 
-export function TrendConflict({ readings, date, primaryReportId, earlier }: TrendConflictProps) {
+export function TrendConflict({
+  readings,
+  textReadings = [],
+  date,
+  primaryReportId,
+  earlier,
+}: TrendConflictProps) {
   const catalog = useT();
   const t = trendsMessages(catalog);
   const openReport = markersMessages(catalog).page.openReport;
@@ -38,7 +52,7 @@ export function TrendConflict({ readings, date, primaryReportId, earlier }: Tren
         ) : (
           <span className="block text-muted-foreground">{date}</span>
         ))}
-      {readings.map(({ reportId, value, unit, status, labName }, index) => (
+      {[...readings, ...textReadings].map(({ reportId, labName, status, ...reading }, index) => (
         <Link
           key={`${reportId}:${index}`}
           to="/reports/$reportId"
@@ -46,7 +60,7 @@ export function TrendConflict({ readings, date, primaryReportId, earlier }: Tren
           className="flex w-fit flex-wrap items-center gap-x-2 underline-offset-4 hover:underline"
         >
           <span className="sr-only">{openReport}: </span>
-          <MarkerValue value={value} valueText={null} unit={unit} precision={20} />
+          <MarkerValue value={null} valueText={null} unit={null} {...reading} precision={20} />
           <StatusBadge status={status} />
           {labName && <span className="text-muted-foreground">{labName}</span>}
         </Link>
@@ -59,22 +73,25 @@ type ConflictListProps<T extends object> = {
   markers?: {
     markerKey: string;
     name: string;
-    days: { date: string; readings: Readings }[];
+    days: Day[];
+    observation?: Observation;
     comparison?: T;
   }[];
   profileId: string;
   comparisonComponent: ComponentType<T>;
+  observationLabel: string;
 };
 
 export function TrendConflictList<T extends object>({
   markers,
   profileId,
   comparisonComponent: Comparison,
+  observationLabel,
 }: ConflictListProps<T>) {
   if (!markers?.length) return null;
   return (
     <ul data-card className="divide-y rounded-xl border bg-card">
-      {markers.map(({ markerKey, name, days, comparison }) => (
+      {markers.map(({ markerKey, name, days, comparison, observation }) => (
         <li key={markerKey} className="space-y-2 px-4 py-3 break-inside-avoid">
           <Link
             to="/trends/$markerKey"
@@ -84,9 +101,17 @@ export function TrendConflictList<T extends object>({
           >
             {name}
           </Link>
-          {days.map(({ date, readings }) => (
-            <TrendConflict key={date} date={formatShortPlainDate(date)} readings={readings} />
+          {days.map((day) => (
+            <TrendConflict key={day.date} {...day} date={formatShortPlainDate(day.date)} />
           ))}
+          {observation && (
+            <div className="text-sm">
+              <div className="font-medium">{observationLabel}</div>
+              <span>{formatShortPlainDate(observation.date)}</span>{" "}
+              <MarkerValue {...observation} valueText={null} />{" "}
+              <StatusBadge status={observation.status} />
+            </div>
+          )}
           {comparison && <Comparison {...comparison} />}
         </li>
       ))}
@@ -104,35 +129,78 @@ function ConflictEntries({ entries, wrapped }: ConflictEntriesProps) {
   return entries.map((entry) => {
     if (!entry) return null;
     const { key, ...props } = entry;
+    const conflict = <TrendConflict key={key} {...props} />;
     return wrapped ? (
       <div key={key} className="px-4 pb-3">
-        <TrendConflict {...props} />
+        {conflict}
       </div>
     ) : (
-      <TrendConflict key={key} {...props} />
+      conflict
     );
   });
 }
 
-type RecentTrendConflictsProps = {
-  points: (TrendItem["points"][number] & { date?: string })[];
-  detail?: boolean;
-};
+export function trendMarkers(data: Trends | null | undefined) {
+  return (
+    data && [...data.markers, ...(data.conflictMarkers ?? []), ...(data.textConflictMarkers ?? [])]
+  );
+}
 
-export function RecentTrendConflicts({ points, detail = false }: RecentTrendConflictsProps) {
+export function pointDay(point: Pick<Point, "collectedAt" | "createdAt">) {
+  return (point.collectedAt ?? point.createdAt).slice(0, 10);
+}
+
+export function RecentTrendConflicts({
+  item,
+  detail = false,
+}: {
+  item: TrendItem;
+  detail?: boolean;
+}) {
+  const { points, textConflicts } = item;
   const latest = points.at(-1);
   const entries = points.slice(-2).map((point) => {
-    if (!point.conflict) return undefined;
+    if (!point.conflict || textConflicts?.some(({ date }) => date === pointDay(point))) {
+      return undefined;
+    }
     const earlier = point !== latest;
     return {
       key: point.reportId,
-      date: point.date ?? formatReportDate(point.collectedAt, point.createdAt),
+      date: formatReportDate(point.collectedAt, point.createdAt),
       primaryReportId: point.reportId,
       earlier,
       readings: detail ? point.conflict.readings : conflictReadings(point, earlier),
     };
   });
-  return <ConflictEntries entries={entries} wrapped={!detail} />;
+  return (
+    <ConflictEntries
+      entries={[
+        ...entries,
+        ...(textConflicts ?? []).map((day) => {
+          const point = points.find((point) => pointDay(point) === day.date);
+          const numeric = point ? conflictReadings(point, !detail && point !== latest) : [];
+          return {
+            ...day,
+            key: day.date,
+            date: formatShortPlainDate(day.date),
+            earlier: !(
+              item.conflicting &&
+              day === textConflicts?.at(-1) &&
+              (!latest || pointDay(latest) <= day.date)
+            ),
+            readings: [
+              ...day.readings,
+              ...numeric.filter(
+                (reading) =>
+                  !day.readings.some((shown) => readingKey(shown) === readingKey(reading)),
+              ),
+            ],
+          };
+        }),
+      ]}
+      wrapped={!detail}
+    />
+  );
 }
 
 type WatchConflictsProps = {
@@ -143,10 +211,10 @@ export function WatchConflicts({ conflict }: WatchConflictsProps) {
   const entries = [conflict?.current, conflict?.previous].map(
     (evidence, index) =>
       evidence && {
+        ...evidence,
         key: evidence.date,
         date: formatShortPlainDate(evidence.date),
         earlier: index === 1,
-        readings: evidence.readings,
       },
   );
   return <ConflictEntries entries={entries} wrapped />;

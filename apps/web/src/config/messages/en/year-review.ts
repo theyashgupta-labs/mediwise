@@ -25,6 +25,7 @@ export const yearReview = {
     title: "Markers still at risk",
     empty: "No marker kept risk status.",
   },
+  conflicts: { numericReading: "Numeric reading" },
   once: {
     title: "Markers measured once",
     titleOn: (date: string) => `Markers measured once, on ${date}`,

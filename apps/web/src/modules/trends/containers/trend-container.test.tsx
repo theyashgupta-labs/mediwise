@@ -163,7 +163,8 @@ const selfTrend = { ...trend, points: [point("self-report", "2026-09-20", 2.1)] 
 const memberTrend = { ...trend, points: [point("member-report", "2026-09-20", 3.7)] };
 const memberReviewUrl = `/year-review?profileId=${memberProfile.id}`;
 const memberTrendPath = `/trends/tsh?profileId=${memberProfile.id}`;
-const selfTrendPath = `/trends/tsh?profileId=${selfProfile.id}`;
+const selfTrendRequest = `/trends/tsh?profileId=${selfProfile.id}&textConflicts=1`;
+const memberTrendRequest = `${memberTrendPath}&textConflicts=1`;
 
 test("a marker opens the reviewed profile's trend and can return to that review", async () => {
   const requests = familyNetwork({
@@ -188,7 +189,7 @@ test("a marker opens the reviewed profile's trend and can return to that review"
         },
       ],
     }),
-    "GET /trends/tsh": ({ path }) => (path === memberTrendPath ? memberTrend : selfTrend),
+    "GET /trends/tsh": ({ path }) => (path === memberTrendRequest ? memberTrend : selfTrend),
   });
 
   await renderApp(memberReviewUrl);
@@ -196,8 +197,8 @@ test("a marker opens the reviewed profile's trend and can return to that review"
 
   expect(await screen.findByText(text.values(1, memberProfile.name))).toBeTruthy();
   expect(within(screen.getByTestId("trend-point-member-report")).getByText("3.7")).toBeTruthy();
-  expect(requests.map(({ path }) => path)).toContain(memberTrendPath);
-  expect(requests.map(({ path }) => path)).not.toContain(selfTrendPath);
+  expect(requests.map(({ path }) => path)).toContain(memberTrendRequest);
+  expect(requests.map(({ path }) => path)).not.toContain(selfTrendRequest);
   expect(switcherText()).toContain(selfProfile.name);
 
   const back = within(screen.getByRole("main")).getByRole("link", {
@@ -215,7 +216,7 @@ test("a trend waits for the owned profiles before requesting readings", async ()
   });
   const requests = familyNetwork({
     "GET /profiles": () => profiles,
-    "GET /trends/tsh": ({ path }) => (path === memberTrendPath ? memberTrend : selfTrend),
+    "GET /trends/tsh": ({ path }) => (path === memberTrendRequest ? memberTrend : selfTrend),
   });
 
   await renderApp(memberTrendPath);
@@ -224,8 +225,8 @@ test("a trend waits for the owned profiles before requesting readings", async ()
 
   resolveProfiles([selfProfile, memberProfile]);
   expect(await screen.findByText(text.values(1, memberProfile.name))).toBeTruthy();
-  expect(requests.map(({ path }) => path)).toContain(memberTrendPath);
-  expect(requests.map(({ path }) => path)).not.toContain(selfTrendPath);
+  expect(requests.map(({ path }) => path)).toContain(memberTrendRequest);
+  expect(requests.map(({ path }) => path)).not.toContain(selfTrendRequest);
 });
 
 test("a foreign profile in the address falls back to the active profile", async () => {
@@ -234,7 +235,7 @@ test("a foreign profile in the address falls back to the active profile", async 
 
   expect(await screen.findByText(text.values(1, selfProfile.name))).toBeTruthy();
   const trendRequests = requests.filter(({ path }) => path.startsWith("/trends/tsh?"));
-  expect(trendRequests.map(({ path }) => path)).toEqual([selfTrendPath]);
+  expect(trendRequests.map(({ path }) => path)).toEqual([selfTrendRequest]);
 });
 
 test("a reviewed trend without values links back to the same review", async () => {
@@ -655,3 +656,103 @@ test.each([false, true])(
     expect(screen.queryByText(text.labNote(2))).toBeNull();
   },
 );
+
+test.each([
+  { locale: "en", mixed: false },
+  { locale: "hi", mixed: false },
+  { locale: "en", mixed: true },
+  { locale: "hi", mixed: true },
+] as const)(
+  "trend detail shows dated evidence in $locale with mixed=$mixed",
+  async ({ locale, mixed }) => {
+    const date = "2025-03-29";
+    const points = mixed ? [point("numeric", date, 2)] : [];
+    const negative = {
+      reportId: "negative",
+      valueText: "Negative",
+      status: "optimal",
+      labName: "Lab A",
+    };
+    const positive = {
+      reportId: "positive",
+      valueText: "Positive",
+      status: "risk",
+      labName: "Lab B",
+    };
+    const day = {
+      date,
+      readings: mixed
+        ? [
+            {
+              reportId: "numeric",
+              value: 2,
+              status: "optimal",
+              labName: "Made-up Labs",
+              unit: trend.unit,
+            },
+          ]
+        : [],
+      textReadings: mixed ? [positive] : [negative, positive],
+    };
+    familyNetwork({
+      "GET /trends/tsh": ({ path }) => {
+        expect(path).toContain("textConflicts=1");
+        return { ...trend, points, conflicting: true, textConflicts: [day] };
+      },
+    });
+
+    await renderApp("/trends/tsh", { locale });
+    const t = messages[locale];
+    expect(await screen.findByText(t.trends.detail.values(2, selfProfile.name))).toBeTruthy();
+    const result = screen.getByRole("link", { name: /Positive/ });
+    expect(result.getAttribute("href")).toBe("/reports/positive");
+    expect(within(result).getByText(t.common.status.risk)).toBeTruthy();
+    expect(within(result).getByText("Lab B")).toBeTruthy();
+    expect(screen.queryAllByTestId("value-chart")).toHaveLength(mixed ? 1 : 0);
+    expect(screen.queryAllByRole("table")).toHaveLength(mixed ? 1 : 0);
+  },
+);
+
+test("an older mixed conflict shows each alternative once and keeps the numeric history", async () => {
+  const date = "2025-03-29";
+  const alternative = {
+    reportId: "other",
+    value: 8,
+    unit: trend.unit,
+    labName: "Lab B",
+    status: "risk",
+  };
+  const points = [
+    {
+      ...point("first", date, 2),
+      conflict: { unit: trend.unit, readings: [alternative] },
+    },
+    point("second", "2025-06-29", 2.2),
+    point("third", "2025-09-29", 2.5),
+  ];
+  network(
+    () => ({
+      ...trend,
+      points,
+      textConflicts: [
+        {
+          date,
+          readings: [alternative],
+          textReadings: [
+            { reportId: "text", valueText: "Negative", labName: "Lab C", status: "optimal" },
+          ],
+        },
+      ],
+    }),
+    missing,
+  );
+
+  await renderApp("/trends/tsh");
+  expect(await screen.findByText(text.values(5, selfProfile.name))).toBeTruthy();
+  expect(screen.getByText(messages.en.trends.earlierConflict)).toBeTruthy();
+  expect(screen.getByRole("link", { name: /8.*Lab B/ }).getAttribute("href")).toBe(
+    "/reports/other",
+  );
+  expect(screen.getByTestId("trend-point-first")).toBeTruthy();
+  expect(screen.getByTestId("trend-point-third")).toBeTruthy();
+});

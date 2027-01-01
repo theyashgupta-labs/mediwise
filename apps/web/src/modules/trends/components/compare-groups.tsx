@@ -4,7 +4,7 @@ import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
-import { verdictStyles } from "../config/trends";
+import { verdictStyles } from "../config/comparison";
 import type { CompareRow, Comparison } from "../types";
 import { ChangeLabel } from "./change-label";
 

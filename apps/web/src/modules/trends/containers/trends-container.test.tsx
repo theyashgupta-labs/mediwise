@@ -365,3 +365,116 @@ test("the Trends header uses the singular for one report", async () => {
 
   expect(await screen.findByText("1 marker, 1 report")).toBeTruthy();
 });
+
+test.each(["en", "hi"] as const)(
+  "Trends lists and filters text conflicts in %s",
+  async (locale) => {
+    const t = messages[locale].trends;
+    const name = "HBsAg";
+    const date = "2025-03-29";
+    const day = {
+      date,
+      readings: [],
+      textReadings: [
+        {
+          reportId: "negative",
+          valueText: "Negative",
+          status: "optimal" as const,
+          labName: "Lab A",
+        },
+        { reportId: "positive", valueText: "Positive", status: "risk" as const, labName: "Lab B" },
+      ],
+    };
+    familyNetwork({
+      "GET /trends": ({ path }) => {
+        expect(path).toContain("textConflicts=1");
+        return {
+          reportCount: 2,
+          categories: [],
+          markers: [],
+          textConflictMarkers: [
+            {
+              ...marker(1),
+              markerKey: "hbsag",
+              name,
+              unit: null,
+              points: [],
+              latestStatus: "unknown",
+              change: null,
+              direction: "stable",
+              conflicting: true,
+              suggestion: null,
+              textConflicts: [day],
+            },
+          ],
+          conflictCategories: [{ key: "lipids", label: "Test category" }],
+          latestConflictKeys: ["hbsag"],
+          attention: [],
+        };
+      },
+    });
+
+    await renderApp("/trends?category=lipids&status=risk", { locale });
+    expect(await screen.findByText(t.list.facts(1, 2))).toBeTruthy();
+    const row = await screen.findByTestId("trend-row");
+    expect(row.getAttribute("href")).toBe("/trends/hbsag");
+    expect(row.textContent).toBe(name);
+    expect(row.querySelector("svg polyline")).toBeNull();
+    expect(screen.queryByText(t.watch.none)).toBeNull();
+    for (const reading of day.textReadings) {
+      const link = screen.getByRole("link", { name: new RegExp(reading.valueText) });
+      expect(link.getAttribute("href")).toBe(`/reports/${reading.reportId}`);
+      expect(within(link).getByText(reading.labName)).toBeTruthy();
+      expect(within(link).getByText(messages[locale].common.status[reading.status])).toBeTruthy();
+    }
+  },
+);
+
+test.each(["en", "hi"] as const)(
+  "Trends watch shows mixed conflict evidence in %s",
+  async (locale) => {
+    const item = watch(1);
+    familyNetwork({
+      "GET /trends": () => ({
+        reportCount: 2,
+        categories: [{ key: "lipids", label: "Test category" }],
+        markers: [marker(1)],
+        attention: [item],
+        attentionConflicts: [
+          {
+            markerKey: item.markerKey,
+            current: {
+              date: item.date,
+              readings: [
+                {
+                  reportId: "numeric",
+                  value: 120,
+                  unit: "mg/dL",
+                  status: "risk",
+                  labName: "Lab A",
+                },
+              ],
+              textReadings: [
+                { reportId: "text", valueText: "Negative", status: "optimal", labName: "Lab B" },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    await renderApp("/trends", { locale });
+    const t = messages[locale];
+    const watchRegion = within(
+      await screen.findByRole("region", { name: new RegExp(t.trends.watch.title) }),
+    );
+    const negative = watchRegion.getByRole("link", { name: /Negative/ });
+    expect(negative.getAttribute("href")).toBe("/reports/text");
+    expect(within(negative).getByText(t.common.status.optimal)).toBeTruthy();
+    expect(watchRegion.getByRole("link", { name: /120.*Lab A/ }).getAttribute("href")).toBe(
+      "/reports/numeric",
+    );
+    expect(
+      within(watchRegion.getByTestId("watch-row")).getByText(t.common.status.risk),
+    ).toBeTruthy();
+  },
+);
