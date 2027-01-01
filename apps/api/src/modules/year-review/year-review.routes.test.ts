@@ -39,9 +39,12 @@ const store = vi.hoisted(() => {
     performedAt?: string | null;
     unit: string | null;
     status: "optimal" | "watch" | "risk" | null;
+    calibratedLow?: number | null;
+    calibratedHigh?: number | null;
   };
   const reports: Report[] = [];
   const jobs: { userId?: string; outputTokens: number }[] = [];
+  const drafts: string[] = [];
   const rows: Row[] = [];
   type Intro = { hash: string; sentences: string[] | null };
   const intros = new Map<string, Intro & { owner: string; reportIds: string[] }>();
@@ -58,7 +61,10 @@ const store = vi.hoisted(() => {
     profiles,
     signIns: new Set<string>(),
     account,
-    drafts: [] as string[],
+    drafts,
+    countDraftsLastDay: vi.fn(
+      async (userId: string) => drafts.filter((owner) => owner === userId).length,
+    ),
     jobs,
     listJobsThisMonth: async () => structuredClone(jobs),
     create: vi.fn(),
@@ -108,6 +114,16 @@ vi.mock("../me/me.repo.js", () => ({
   deleteAllByOwner: async (owner: string) => {
     if (owner === store.account.owner) store.profiles.clear();
   },
+  exportByOwner: async (owner: string) => ({
+    data: {
+      episodes: [],
+      profiles:
+        owner === store.account.owner
+          ? [...store.profiles].map((id) => ({ id, yearReviewIntro: store.intros.get(id) ?? null }))
+          : [],
+    },
+    files: [],
+  }),
 }));
 vi.mock("../../lib/supabase.js", () => ({
   supabase: {
@@ -151,8 +167,7 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   anthropic: { messages: { create: store.create } },
 }));
 vi.mock("../spend/spend.repo.js", () => ({
-  countDraftsLastDay: async (userId: string) =>
-    store.drafts.filter((owner) => owner === userId).length,
+  countDraftsLastDay: store.countDraftsLastDay,
   deleteUsageEstimate: vi.fn(),
   insertLostUsage: async (
     userId: string,
@@ -177,7 +192,7 @@ type Review = {
   reportCount: number;
   labCount: number;
   score: { from: number | null; to: number | null };
-  moved: { markerKey: string; direction: string; from: Reading; to: Reading }[];
+  moved: { markerKey: string; direction?: string; from: Reading; to: Reading }[];
   stillAtRisk: { markerKey: string; from: Reading; to: Reading }[];
   measuredOnce: ({ markerKey: string } & Reading)[];
   intro: string[] | null;
@@ -248,6 +263,7 @@ beforeEach(() => {
   store.account.isSelf = true;
   store.profiles.add(profileId);
   store.drafts.length = 0;
+  store.countDraftsLastDay.mockReset();
   store.jobs.length = 0;
   store.failedSaves = 0;
   store.create.mockReset();
@@ -816,6 +832,333 @@ describe("cache", () => {
     expect(store.create).toHaveBeenCalledTimes(2);
   });
 });
+
+function annualReading(
+  reportId: string,
+  value: number,
+  status: (typeof store.rows)[number]["status"],
+  unit: string,
+  markerKey = "hemoglobin",
+) {
+  return {
+    reportId,
+    markerKey,
+    unit,
+    value,
+    status,
+    calibratedLow: status && markerKey === "hemoglobin" ? 13 : null,
+    calibratedHigh: status ? (markerKey === "hemoglobin" ? 17 : 15) : null,
+  };
+}
+
+function annualProfile() {
+  const model = env.ANTHROPIC_NARRATIVE_MODEL;
+  env.ANTHROPIC_NARRATIVE_MODEL = "claude-haiku-5-5";
+  onTestFinished(() => {
+    env.ANTHROPIC_NARRATIVE_MODEL = model;
+  });
+  store.rows.splice(0);
+}
+
+function seedAnnualIntro(hash: string, sentences: string[] | null) {
+  store.intros.set(profileId, { hash, sentences, owner: "alice", reportIds: ["r1", "r2", "r3"] });
+}
+
+const mainMixedUnitImprovementHash =
+  "a8ebed751a130494df1146ef7e23ecf299109597a4cdae891057edce6ab1258e";
+
+test.each([
+  {
+    markerKey: "hemoglobin",
+    name: "Hemoglobin",
+    unit: "gm%",
+    uncheckedUnit: "gm%",
+    values: [8, 14, 12],
+    mainHash: "e45a00ceefe3bc01492e6df96b0f88880c263a9e093aa0b9ee1c67be305b63ef",
+  },
+  {
+    markerKey: "hemoglobin",
+    name: "Hemoglobin",
+    unit: "g/dL",
+    uncheckedUnit: "gm%",
+    values: [8, 14, 12],
+    mainHash: mainMixedUnitImprovementHash,
+  },
+  {
+    markerKey: "esr",
+    name: "Erythrocyte sedimentation rate",
+    unit: "mm/hr",
+    uncheckedUnit: "mm/h",
+    values: [60, 8, 22],
+    mainHash: "f98e09a61d390ddb8ece4a092d96414ad6d8987f60339e2e9c036dd31bd41808",
+  },
+] as const)(
+  "Year Review withholds improvement for $markerKey in $unit across an unchecked reading",
+  async ({ markerKey, name, unit, uncheckedUnit, values, mainHash }) => {
+    annualProfile();
+    const [earlier, unchecked, latest] = values;
+    store.rows.push(
+      annualReading("r1", earlier, "risk", unit, markerKey),
+      annualReading("r2", unchecked, null, uncheckedUnit, markerKey),
+      annualReading("r3", latest, "watch", unit, markerKey),
+    );
+    const hash = await currentYearReviewIntroHash("alice", profileId);
+    expect.soft(hash).toBeNull();
+    const stale = ["One marker improved."];
+    seedAnnualIntro(hash ?? mainHash, stale);
+    const result = await getReview();
+    expect.soft(result.body.moved).toMatchObject([
+      {
+        markerKey,
+        from: { value: earlier, status: "risk" },
+        to: { value: latest, status: "watch" },
+      },
+    ]);
+    expect.soft(result.body.moved[0] ?? {}).not.toHaveProperty("direction");
+    expect(result.body).not.toHaveProperty("currentRiskOnly");
+    expect
+      .soft(result.body.intro)
+      .toEqual([
+        "This review covers 3 reports from 2 labs.",
+        "Your score went from 80 to 86.",
+        `We cannot confirm the change in ${name} because we could not check a reading between these results.`,
+      ]);
+    expect.soft(await writeIntro()).toEqual(result);
+    expect.soft(store.create).not.toHaveBeenCalled();
+    expect(store.drafts).toEqual([]);
+
+    const exported = await app.request("/me/export");
+    expect(exported.status).toBe(200);
+    expect(await exported.json()).toMatchObject({
+      profiles: [{ id: profileId, yearReviewIntro: null }],
+    });
+    expect(store.intros.get(profileId)?.sentences).toEqual(stale);
+  },
+);
+
+test("Year Review keeps current risk visible without claiming it continued from an unchecked reading", async () => {
+  annualProfile();
+  store.rows.push(annualReading("r1", 14, null, "gm%"), annualReading("r3", 8, "risk", "gm%"));
+  const mainHash = "b06557fe64c16515294168a18cc73030aa3bdff72a3a136641f9aea8582555b6";
+  const hash = await currentYearReviewIntroHash("alice", profileId);
+  expect.soft(hash).toBeNull();
+  seedAnnualIntro(hash ?? mainHash, ["Hemoglobin kept risk status."]);
+  const result = await getReview();
+  expect(result.body.stillAtRisk).toMatchObject([
+    {
+      markerKey: "hemoglobin",
+      from: { value: 14, status: "unknown" },
+      to: { value: 8, status: "risk" },
+    },
+  ]);
+  expect
+    .soft(result.body.intro)
+    .toEqual([
+      "This review covers 3 reports from 2 labs.",
+      "Your score went from 80 to 86.",
+      "Hemoglobin has risk status in the latest reading.",
+    ]);
+  expect.soft(await writeIntro()).toEqual(result);
+  store.intros.delete(profileId);
+  expect.soft(await writeIntro()).toEqual(result);
+  expect(store.create).not.toHaveBeenCalled();
+  expect(store.drafts).toEqual([]);
+});
+
+test("Year Review keeps a withheld pair beside the same marker's same-day conflict", async () => {
+  annualProfile();
+  const latest = store.reports[3]!;
+  store.reports.splice(3, 0, { ...latest, id: "r4" });
+  store.rows.push(
+    annualReading("r1", 8, "risk", "gm%"),
+    annualReading("r2", 14, null, "gm%"),
+    annualReading("r4", 7, "risk", "gm%"),
+    annualReading("r3", 12, "watch", "gm%"),
+  );
+  const result = await getReview();
+  expect(result.status).toBe(200);
+  expect.soft(result.body.moved).toMatchObject([
+    {
+      markerKey: "hemoglobin",
+      from: { value: 8, status: "risk" },
+      to: { value: 12, status: "watch" },
+    },
+  ]);
+  expect(result.body.moved[0] ?? {}).not.toHaveProperty("direction");
+  expect(result.body.conflicts).toMatchObject([
+    {
+      markerKey: "hemoglobin",
+      days: [
+        {
+          date: latest.collectedAt,
+          readings: expect.arrayContaining([
+            { reportId: "r4", value: 7, status: "risk", unit: "gm%", labName: null },
+            { reportId: "r3", value: 12, status: "watch", unit: "gm%", labName: null },
+          ]),
+        },
+      ],
+    },
+  ]);
+  expect(result.body.intro).toBeNull();
+  expect(await writeIntro()).toEqual(result);
+  expect(store.create).not.toHaveBeenCalled();
+});
+
+test("Year Review makes no model call if an unchecked reading arrives while the intro waits", async () => {
+  annualProfile();
+  store.rows.push(annualReading("r1", 8, "risk", "g/dL"), annualReading("r3", 12, "watch", "g/dL"));
+  const [, result] = await Promise.all([
+    runPaidCall("alice", async () => {
+      await setImmediate();
+      store.rows.push(annualReading("r2", 14, null, "gm%"));
+    }),
+    writeIntro(),
+  ]);
+
+  expect(result).toEqual(await getReview());
+  expect(result.body.intro).toContain(
+    "We cannot confirm the change in Hemoglobin because we could not check a reading between these results.",
+  );
+  expect(store.create).not.toHaveBeenCalled();
+});
+
+test.each(["an unchecked reading", "a same-day conflict"])(
+  "Year Review skips the paid intro when %s arrives during the budget lookup",
+  async (arrival) => {
+    annualProfile();
+    const [middle] = store.reports.splice(2, 1);
+    const latest = store.reports.at(-1)!;
+    store.rows.push(
+      annualReading("r1", 8, "risk", "g/dL"),
+      annualReading("r3", 12, "watch", "g/dL"),
+    );
+    store.create.mockResolvedValueOnce(
+      intro([{ text: "Hemoglobin moved from risk to watch status.", citedKeys: ["hemoglobin"] }]),
+    );
+    const save = vi.spyOn(store.repo, "saveIntro");
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+    let signalStarted!: () => void;
+    let resume!: (count: number) => void;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const budget = new Promise<number>((resolve) => {
+      resume = resolve;
+    });
+    store.countDraftsLastDay.mockImplementationOnce(() => {
+      signalStarted();
+      return budget;
+    });
+
+    const pending = writeIntro();
+    await started;
+    if (arrival === "an unchecked reading") {
+      store.reports.push(middle!);
+      store.rows.push(annualReading(middle!.id, 14, null, "gm%"));
+    } else {
+      store.reports.splice(2, 0, { ...latest, id: "r4" });
+      store.rows.push(annualReading("r4", 7, "risk", "g/dL"));
+    }
+    resume(0);
+
+    const result = await pending;
+    expect(result).toEqual(await getReview());
+    if (arrival === "an unchecked reading") {
+      expect(result.body.intro).toContain(
+        "We cannot confirm the change in Hemoglobin because we could not check a reading between these results.",
+      );
+    } else {
+      expect(result.body).toMatchObject({ intro: null, conflicts: [{ markerKey: "hemoglobin" }] });
+    }
+    expect.soft(store.create).not.toHaveBeenCalled();
+    expect.soft(save).not.toHaveBeenCalled();
+    expect.soft(store.jobs).toEqual([]);
+    expect(store.drafts).toEqual([]);
+  },
+);
+
+test.each([
+  [
+    "improvement with a gap before the review window",
+    "r0",
+    "risk",
+    "watch",
+    "improved",
+    mainMixedUnitImprovementHash,
+  ],
+  [
+    "improvement with a gap before the first compared reading",
+    "r1",
+    "risk",
+    "watch",
+    "improved",
+    mainMixedUnitImprovementHash,
+  ],
+  [
+    "improvement with a checked middle reading",
+    null,
+    "risk",
+    "watch",
+    "improved",
+    mainMixedUnitImprovementHash,
+  ],
+  [
+    "worsening across a gap",
+    "r2",
+    "watch",
+    "risk",
+    "worsened",
+    "a5f7d413c556c8cda35db620c709e2f1e840660c40376a570cef8d6f8af1f9f5",
+  ],
+  [
+    "continued risk across a gap",
+    "r2",
+    "risk",
+    "risk",
+    "same",
+    "47454e15329eafd378d4a51e550f85e0ae2a1d4567a44c3d72885897d5f5427d",
+  ],
+] as const)(
+  "Year Review preserves %s and reuses the main intro",
+  async (_scenario, gap, start, end, direction, mainHash) => {
+    annualProfile();
+    const startReport = gap === "r1" ? "r2" : "r1";
+    const a = start === "risk" ? 8 : 12;
+    const b = end === "risk" ? 8 : 12;
+    store.rows.push(
+      annualReading(startReport, a, start, "g/dL"),
+      annualReading("r3", b, end, "g/dL"),
+      gap ? annualReading(gap, 14, null, "gm%") : annualReading("r2", 10, "watch", "g/dL"),
+    );
+    const hash = (await currentYearReviewIntroHash("alice", profileId))!;
+    expect.soft(hash).toBe(mainHash);
+    seedAnnualIntro(hash, null);
+    const { body } = await getReview();
+    if (direction === "same") {
+      expect(body.moved).toEqual([]);
+      expect(body.stillAtRisk).toMatchObject([
+        { markerKey: "hemoglobin", from: { status: "risk" }, to: { status: "risk" } },
+      ]);
+      expect(body.intro).toContain("1 marker kept risk status.");
+    } else {
+      expect(body.moved).toMatchObject([
+        { markerKey: "hemoglobin", direction, from: { value: a }, to: { value: b } },
+      ]);
+      expect(body.stillAtRisk).toEqual([]);
+      expect(body.intro).toContain(
+        direction === "improved" ? "1 marker moved to a better status." : "1 marker got worse.",
+      );
+    }
+    const sentences = ["The existing intro is current."];
+    seedAnnualIntro(mainHash, sentences);
+    expect.soft((await getReview()).body.intro).toEqual(sentences);
+    expect.soft((await writeIntro()).body.intro).toEqual(sentences);
+    expect(store.create).not.toHaveBeenCalled();
+    expect(store.drafts).toEqual([]);
+  },
+);
 
 test("a queued intro excludes a deleted report from the prompt, review and cache key", async () => {
   store.reports.push({ id: "r4", collectedAt: "2025-04-01", score: 91, labName: "Moon Labs" });
