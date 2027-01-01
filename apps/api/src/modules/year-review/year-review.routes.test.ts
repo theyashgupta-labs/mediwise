@@ -44,6 +44,7 @@ const store = vi.hoisted(() => {
   };
   const reports: Report[] = [];
   const jobs: { userId?: string; outputTokens: number }[] = [];
+  const drafts: string[] = [];
   const rows: Row[] = [];
   type Intro = { hash: string; sentences: string[] | null };
   const intros = new Map<string, Intro & { owner: string; reportIds: string[] }>();
@@ -60,7 +61,10 @@ const store = vi.hoisted(() => {
     profiles,
     signIns: new Set<string>(),
     account,
-    drafts: [] as string[],
+    drafts,
+    countDraftsLastDay: vi.fn(
+      async (userId: string) => drafts.filter((owner) => owner === userId).length,
+    ),
     jobs,
     listJobsThisMonth: async () => structuredClone(jobs),
     create: vi.fn(),
@@ -163,8 +167,7 @@ vi.mock("../../lib/anthropic.js", async (importOriginal) => ({
   anthropic: { messages: { create: store.create } },
 }));
 vi.mock("../spend/spend.repo.js", () => ({
-  countDraftsLastDay: async (userId: string) =>
-    store.drafts.filter((owner) => owner === userId).length,
+  countDraftsLastDay: store.countDraftsLastDay,
   deleteUsageEstimate: vi.fn(),
   insertLostUsage: async (
     userId: string,
@@ -260,6 +263,7 @@ beforeEach(() => {
   store.account.isSelf = true;
   store.profiles.add(profileId);
   store.drafts.length = 0;
+  store.countDraftsLastDay.mockReset();
   store.jobs.length = 0;
   store.failedSaves = 0;
   store.create.mockReset();
@@ -1017,6 +1021,63 @@ test("Year Review makes no model call if an unchecked reading arrives while the 
   );
   expect(store.create).not.toHaveBeenCalled();
 });
+
+test.each(["an unchecked reading", "a same-day conflict"])(
+  "Year Review skips the paid intro when %s arrives during the budget lookup",
+  async (arrival) => {
+    annualProfile();
+    const [middle] = store.reports.splice(2, 1);
+    const latest = store.reports.at(-1)!;
+    store.rows.push(
+      annualReading("r1", 8, "risk", "g/dL"),
+      annualReading("r3", 12, "watch", "g/dL"),
+    );
+    store.create.mockResolvedValueOnce(
+      intro([{ text: "Hemoglobin moved from risk to watch status.", citedKeys: ["hemoglobin"] }]),
+    );
+    const save = vi.spyOn(store.repo, "saveIntro");
+    onTestFinished(() => {
+      save.mockRestore();
+    });
+    let signalStarted!: () => void;
+    let resume!: (count: number) => void;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const budget = new Promise<number>((resolve) => {
+      resume = resolve;
+    });
+    store.countDraftsLastDay.mockImplementationOnce(() => {
+      signalStarted();
+      return budget;
+    });
+
+    const pending = writeIntro();
+    await started;
+    if (arrival === "an unchecked reading") {
+      store.reports.push(middle!);
+      store.rows.push(annualReading(middle!.id, 14, null, "gm%"));
+    } else {
+      store.reports.splice(2, 0, { ...latest, id: "r4" });
+      store.rows.push(annualReading("r4", 7, "risk", "g/dL"));
+    }
+    resume(0);
+
+    const result = await pending;
+    expect(result).toEqual(await getReview());
+    if (arrival === "an unchecked reading") {
+      expect(result.body.intro).toContain(
+        "We cannot confirm the change in Hemoglobin because we could not check a reading between these results.",
+      );
+    } else {
+      expect(result.body).toMatchObject({ intro: null, conflicts: [{ markerKey: "hemoglobin" }] });
+    }
+    expect.soft(store.create).not.toHaveBeenCalled();
+    expect.soft(save).not.toHaveBeenCalled();
+    expect.soft(store.jobs).toEqual([]);
+    expect(store.drafts).toEqual([]);
+  },
+);
 
 test.each([
   [

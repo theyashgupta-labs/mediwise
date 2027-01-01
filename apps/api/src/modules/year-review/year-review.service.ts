@@ -141,7 +141,7 @@ export function buildYearReview(
       moved.push({ ...marker, ...(!withheld && { direction: change }), ...values });
     } else if (latest.status === "risk") {
       stillAtRisk.push({ ...marker, ...values, direction: undefined });
-      if (first.status === "unknown" && !first.flagged && unchecked?.has(first.reportId)) {
+      if (first.status === "unknown" && unchecked?.has(first.reportId)) {
         currentRiskOnly.add(markerKey);
       }
     }
@@ -491,6 +491,8 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     async function draft() {
       if (pending.value !== undefined) return save(pending.value);
       if (await isDraftLimited(userId)) return null;
+      const latest = await loadReview(userId, profileId);
+      if (latest.hasConflicts || needsEngineIntro(latest)) return null;
 
       const keys = [...review.moved, ...review.stillAtRisk, ...review.measuredOnce].map(
         ({ markerKey }) => markerKey,
