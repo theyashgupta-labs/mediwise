@@ -1,11 +1,5 @@
 import { catalogWithStudiesByKey, type Marker } from "./catalog/index.js";
-import {
-  fitsSeries,
-  heldCountKey,
-  isReversedRange,
-  isUncheckedPrintedReading,
-  sameScale,
-} from "./normalise.js";
+import { fitsSeries, heldCountKey, isReversedRange, sameScale } from "./normalise.js";
 import { findTextRule, rowTrendDirection, storedDeviation, whiteCellRank } from "./status.js";
 import type { FindingSeverity, Settlement, TrendDirection, Visit, VisitMarker } from "./types.js";
 
@@ -34,7 +28,6 @@ export type AttentionMarker = {
   direction: TrendDirection;
   precision: number;
   previous: { reportId: string; date: string; value: number } | null;
-  comparisonUnchecked?: true;
 };
 
 export type AttentionItem =
@@ -130,7 +123,6 @@ export function dayTextConflict<Row extends Pick<VisitMarker, "value" | "valueTe
 type Point = {
   baseline?: Point;
   flagged: boolean;
-  unchecked?: true;
   reportId: string;
   date: string;
   row: VisitMarker & { value: number; status: FindingSeverity };
@@ -144,7 +136,7 @@ const groupOrder: AttentionGroup[] = ["risk", "worsening", "watch"];
  * @remarks
  * Flagged readings can establish a baseline without displacing same-day or earlier warnings.
  */
-export function seriesOf(visits: AttentionVisit[], includeComparisonUnchecked = false) {
+export function seriesOf(visits: AttentionVisit[]) {
   const series = new Map<string, Point[]>();
   for (const { reportId, date, markers: rows } of visits) {
     for (const row of rows) {
@@ -156,7 +148,6 @@ export function seriesOf(visits: AttentionVisit[], includeComparisonUnchecked = 
         reportId,
         date,
         flagged,
-        ...(includeComparisonUnchecked && isUncheckedPrintedReading(row) && { unchecked: true }),
         row: { ...row, value: row.value, status: row.status ?? "optimal" },
       };
       if (last?.date === date) {
@@ -223,7 +214,6 @@ export function attentionForMarker(markerKey: string, all: Point[]) {
     previous: previous
       ? { reportId: previous.reportId, date: previous.date, value: previous.row.value }
       : null,
-    ...(previous && (last.unchecked || previous.unchecked) && { comparisonUnchecked: true }),
   };
   return [{ item, distance: Math.abs(item.deviation) }];
 }
@@ -283,7 +273,6 @@ export function buildAttention(
   visits: AttentionVisit[],
   alerts: AttentionAlert[] = [],
   gaps?: readonly AttentionGap[],
-  includeComparisonUnchecked = false,
 ): AttentionItem[] {
   const held = new Set<string>();
   for (const { markers } of visits) {
@@ -295,7 +284,7 @@ export function buildAttention(
       if (row.status !== null && row.value !== null) held.delete(row.markerKey);
     }
   }
-  const items = [...seriesOf(visits, includeComparisonUnchecked)].flatMap(([key, points]) => {
+  const items = [...seriesOf(visits)].flatMap(([key, points]) => {
     if (!held.has(key)) return attentionForMarker(key, points);
     const warning = points.findLastIndex(({ row }) => row.status !== "optimal");
     if (warning < 0) return attentionForMarker(key, points);

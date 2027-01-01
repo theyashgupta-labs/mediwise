@@ -1338,7 +1338,7 @@ test.each([
     const res = await call("GET", `/reports/${body.id}/markers/hemoglobin`);
     expect(res.status).toBe(200);
     const { history } = (await res.json()) as { history: { comparisonUnchecked?: true }[] };
-    expect(history.map(({ comparisonUnchecked: _flag, ...point }) => point)).toEqual([
+    expect(history).toStrictEqual([
       {
         reportId: earlier,
         collectedAt: "2025-06-01",
@@ -1352,6 +1352,7 @@ test.each([
         createdAt: createdAt.toISOString(),
         value: 8,
         status: currentStatus ?? "unknown",
+        ...(unchecked ? { comparisonUnchecked: true } : {}),
       },
       {
         reportId: later,
@@ -1360,11 +1361,6 @@ test.each([
         value: 18,
         status: "unknown",
       },
-    ]);
-    expect(history.map(({ comparisonUnchecked }) => comparisonUnchecked)).toEqual([
-      undefined,
-      unchecked ? true : undefined,
-      undefined,
     ]);
   },
 );

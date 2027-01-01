@@ -32,7 +32,7 @@ const store = vi.hoisted(() => {
     value: number | null;
     valueText?: string | null;
     unit: string | null;
-    status: "optimal" | "watch" | "risk" | "unknown" | null;
+    status: "optimal" | "watch" | "risk" | null;
     labRangeLow?: number | null;
     labRangeHigh?: number | null;
     calibratedLow?: number | null;
@@ -1335,23 +1335,6 @@ test("explicit Compare flags an unchecked same-day report selected as the baseli
   const [group] = compare.body.groups as { rows: object[] }[];
   expectComparisonFlag(group!.rows[0]!, true);
   expect(earlier.body).toEqual([]);
-});
-
-test("attention flags the selected unknown baseline without changing the warning", async () => {
-  const hb = { markerKey: "hemoglobin", unit: "g/dL" };
-  store.rows.length = 0;
-  store.rows.push(
-    { ...hb, reportId: ids.first, value: 21, status: "unknown" },
-    { ...hb, reportId: ids.second, value: 8, status: "risk", calibratedLow: 13 },
-  );
-  const list = await json(`/trends?profileId=${ids.profile}`);
-  expect(list.body.attention).toMatchObject([
-    { group: "risk", direction: "worsening", previous: { reportId: ids.first, value: 21 } },
-  ]);
-  expectComparisonFlag((list.body.attention as object[])[0]!, true);
-  store.rows.push({ ...store.rows[0]!, calibratedHigh: 16.5 });
-  const assessed = await json(`/trends?profileId=${ids.profile}`);
-  expectComparisonFlag((assessed.body.attention as object[])[0]!, false);
 });
 
 test.each([
