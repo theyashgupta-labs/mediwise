@@ -107,7 +107,11 @@ export const TrendList = memo(function TrendList({ items }: TrendListProps) {
         <span className="text-right">{t.columns.latest}</span>
         <span className="text-right">{t.columns.lastChange}</span>
       </div>
-      <CappedList items={items} first={10} itemKey={(item) => item.markerKey}>
+      <CappedList
+        items={items}
+        first={10 + items.filter((item) => item.textConflicts?.length).length}
+        itemKey={(item) => item.markerKey}
+      >
         {(item) => <TrendRow item={item} />}
       </CappedList>
     </div>

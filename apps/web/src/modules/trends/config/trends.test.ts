@@ -221,7 +221,7 @@ test("the worsening filter keeps the rounded warning for an unknown study endpoi
   expect(matchesTrend(assessed, { direction: "worsening" })).toBe(false);
 });
 
-test("a marker without a percent sorts after small changes and zero changes", () => {
+test("a marker without a percent keeps its baseline rank above sub-percent changes", () => {
   const sorted = sortTrends([item("Missing", null), item("Zero", 0), item("Small", 0.5)], "change");
-  expect(sorted.map(({ name }) => name)).toEqual(["Small", "Zero", "Missing"]);
+  expect(sorted.map(({ name }) => name)).toEqual(["Missing", "Small", "Zero"]);
 });

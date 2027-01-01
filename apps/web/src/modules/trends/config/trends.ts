@@ -90,7 +90,7 @@ const collator = new Intl.Collator();
 export function sortTrends(items: TrendItem[], sort: TrendSort) {
   const byName = (a: TrendItem, b: TrendItem) => collator.compare(a.name, b.name);
   if (sort === "name") return items.toSorted(byName);
-  const size = ({ change }: TrendItem) => (change?.percent == null ? -1 : Math.abs(change.percent));
+  const size = (item: TrendItem) => Math.abs(item.change?.percent ?? -1);
   return items.toSorted((a, b) => size(b) - size(a) || byName(a, b));
 }
 

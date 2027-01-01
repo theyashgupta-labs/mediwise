@@ -80,10 +80,8 @@ function Content({ ready, trends, all }: ContentProps & { all: ReturnType<typeof
   const { attention, unchecked, uncheckedCause, latestConflictKeys } = data;
   const hasConflict =
     latestConflictKeys?.length ||
-    all.some(
-      (item) =>
-        item.conflictDirection === null || (!item.points.length && item.textConflicts?.length),
-    );
+    data.textConflictMarkers?.length ||
+    all.some(({ conflictDirection }) => conflictDirection === null);
   const showWatch = unchecked || attention.length > 0 || !hasConflict;
   return (
     <div className="space-y-8 md:space-y-10">
