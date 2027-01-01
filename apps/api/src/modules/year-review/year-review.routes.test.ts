@@ -1476,7 +1476,6 @@ test("Year Review keeps visible text evidence when it adds a performed-day confl
 });
 
 test("Year Review appends mixed evidence after existing numeric study readings", async () => {
-  const markerKey = "heart_rate";
   seedEcgReview(
     ecg("r1", 65, null),
     ecg("r1", 155, null),
