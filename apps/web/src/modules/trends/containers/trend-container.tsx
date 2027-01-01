@@ -1,6 +1,7 @@
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Lightbulb, TrendingUp } from "lucide-react";
+import { improvementSentence } from "@/common/components/comparison-caveat";
 import { useCrumbLabel } from "@/common/hooks/use-crumb-label";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
@@ -10,14 +11,13 @@ import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { ValueChart } from "@/common/components/value-chart";
 import { Button } from "@/common/components/controls/button";
-import { cn } from "@/lib/utils";
 import { useActiveProfile } from "@/modules/profiles";
 import { formatReportDate } from "@/modules/reports";
-import { ChangeLabel } from "../components/change-label";
+import { TrendDetailChange } from "../components/change-label";
 import { LabNote } from "../components/lab-note";
 import { RecentTrendConflicts } from "../components/trend-conflict";
-import { TrendPoints } from "../components/trend-points";
-import { displayedValueCount, displayDirection, displayUnit } from "../config/trends";
+import { displayedValueCount, TrendPoints } from "../components/trend-points";
+import { displayUnit } from "../config/trends";
 import { useTrend } from "../hooks/use-trends";
 
 const route = getRouteApi("/_app/trends/$markerKey");
@@ -82,10 +82,11 @@ export function TrendContainer() {
   }
 
   const data = trend.data;
-  const direction = displayDirection(data);
-  const showChange =
-    direction !== null && !data.points.slice(-2).some((point) => point.conflict?.primary);
-  const suggestion = data.conflictSuggestion ?? data.suggestion;
+  const suggestion =
+    data.conflictSuggestion ??
+    (data.comparisonUnchecked === true
+      ? data.suggestion?.replace(improvementSentence, "")
+      : data.suggestion);
   const points = data.points.map((point) => ({
     ...point,
     ...point.conflict?.primary,
@@ -101,28 +102,7 @@ export function TrendContainer() {
         actions={reviewed && <BackLink profileId={reviewed.id} />}
       />
       <div className="space-y-8">
-        {data.change && direction && (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="text-muted-foreground">{t.direction[direction]}</span>
-            {showChange && (
-              <ChangeLabel
-                stable={direction === "stable"}
-                change={data.change}
-                precision={data.precision}
-                unit={data.unit}
-                className={cn(
-                  "text-base",
-                  direction === "stable"
-                    ? "text-muted-foreground"
-                    : direction === "worsening"
-                      ? "text-risk"
-                      : "text-optimal",
-                )}
-              />
-            )}
-            <span className="text-muted-foreground">{t.detail.sinceBefore}</span>
-          </p>
-        )}
+        <TrendDetailChange trend={data} />
         <RecentTrendConflicts item={data} detail />
         {suggestion && (
           <p

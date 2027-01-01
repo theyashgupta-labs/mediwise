@@ -86,6 +86,82 @@ test("the phone line uses the full stable change when the percent rounds to zero
 });
 
 test.each([
+  {
+    locale: "en",
+    caveat:
+      "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.",
+  },
+  {
+    locale: "hi",
+    caveat:
+      "MediWise इनमें से एक नतीजे को रेंज से नहीं जाँच सका, इसलिए यह बदलाव असली न भी हो। अपने डॉक्टर से दोनों नतीजे जाँचने को कहें।",
+  },
+] as const)(
+  "both layouts warn about unchecked comparisons in $locale",
+  async ({ locale, caveat }) => {
+    const marker = {
+      category: "blood_count",
+      unit: "gm%",
+      precision: 1,
+      points: [{ value: 21 }, { value: 8 }],
+      latestStatus: "risk",
+      comparisonUnchecked: true,
+    };
+    familyNetwork({
+      "GET /trends": () => ({
+        reportCount: 2,
+        categories: [],
+        attention: [],
+        markers: [
+          {
+            ...marker,
+            markerKey: "stable",
+            name: "Stable marker",
+            direction: "stable",
+            change: { absolute: 0, percent: 0 },
+          },
+          {
+            ...marker,
+            markerKey: "improving",
+            name: "Improving marker",
+            direction: "improving",
+            change: { absolute: 2, percent: 10 },
+          },
+          {
+            ...marker,
+            markerKey: "hb",
+            name: "Haemoglobin",
+            direction: "worsening",
+            change: { absolute: -13, percent: -61.9 },
+          },
+        ],
+      }),
+    });
+    await renderApp("/trends", { locale });
+
+    const links = await screen.findAllByTestId("trend-row");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/trends/hb",
+      "/trends/improving",
+      "/trends/stable",
+    ]);
+    for (const link of links) {
+      const rendered = within(link);
+      expect(rendered.getByText(caveat)).toBeTruthy();
+      expect(link.textContent).not.toMatch(/61\.9%|10%|−13|\+2/);
+      expect(rendered.queryByText(messages[locale].markers.noChange)).toBeNull();
+      expect(rendered.queryByText(messages[locale].trends.direction.improving)).toBeNull();
+    }
+    const worsening = within(links[0]!);
+    expect(worsening.getAllByText(messages[locale].trends.direction.worsening)).toHaveLength(2);
+    expect(worsening.getByText(messages[locale].common.status.risk)).toBeTruthy();
+    expect(worsening.getByText("8")).toBeTruthy();
+    expect(links[0]?.querySelector("polyline")).toBeTruthy();
+    expect(screen.queryByTestId("watch-none")).toBeNull();
+  },
+);
+
+test.each([
   { locale: "en", filter: "risk", label: "Readings from this day do not agree" },
   { locale: "hi", filter: "optimal", label: "परस्पर विरोधी रीडिंग" },
 ] as const)("the $locale conflict matches $filter", async ({ locale, filter, label }) => {

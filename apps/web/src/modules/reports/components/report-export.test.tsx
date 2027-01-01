@@ -181,6 +181,40 @@ test("earlier values from one report print one line and no date in the rows", ()
   expect(rowOf(html, "LDL")).not.toContain("2024");
 });
 
+test.each(["one report", "two reports"])(
+  "the export keeps the earlier value and date but replaces the unchecked direction mark from %s",
+  (source) => {
+    const html = render(withMarkers, [
+      {
+        ...earlierValue("glucose_fasting", 92, "full-panel", "2024-11-02"),
+        comparisonUnchecked: true,
+      },
+      earlierValue(
+        "ldl_cholesterol",
+        140,
+        source === "one report" ? "full-panel" : "other",
+        "2024-11-02",
+      ),
+    ]);
+    const page = new DOMParser().parseFromString(html, "text/html");
+    for (const id of ["report-export", "export-source"]) {
+      const body = page.querySelector(`[data-testid="${id}"]`);
+      const rows = Array.from(body?.querySelectorAll<HTMLTableRowElement>("tbody tr") ?? []);
+      const glucose = rows.find((row) => row.cells[0]?.textContent === "Glucose");
+      const ldl = rows.find((row) => row.cells[0]?.textContent === "LDL");
+      expect(glucose?.cells[2]?.textContent).toContain("92");
+      expect(source === "one report" ? body?.textContent : glucose?.textContent).toContain(
+        "2 Nov 2024",
+      );
+      expect(glucose?.cells[2]?.textContent).toContain(
+        "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.",
+      );
+      expect(glucose?.textContent).not.toMatch(/↑|Higher now/);
+      expect(ldl?.textContent).toContain("Lower now");
+    }
+  },
+);
+
 test("an export without earlier values prints no previous column", () => {
   expect(render(withMarkers, [])).not.toContain("Previous");
 });

@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { Fragment } from "react";
+import { ComparisonCaveat } from "@/common/components/comparison-caveat";
 import { StatusBadge } from "@/common/components/status-badge";
 import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
@@ -113,48 +115,57 @@ export function CompareGroups({ groups, labelA, labelB }: CompareGroupsProps) {
               </th>
             </tr>
             {group.rows.map((row) => (
-              <tr key={row.markerKey} className="align-top [&>*]:border-b">
-                <th scope="row" className="py-3 pr-3 pl-4 text-left font-normal">
-                  <Link
-                    to="/trends/$markerKey"
-                    params={{ markerKey: row.markerKey }}
-                    className="font-medium break-words underline-offset-4 hover:underline"
-                  >
-                    {row.name}
-                  </Link>
-                  <Verdict row={row} className="mt-1 lg:hidden" />
-                </th>
-                <td className="px-3 py-3 max-[22.5rem]:px-1">
-                  <Side
-                    value={row.valueA}
-                    status={row.statusA}
-                    unit={row.unit}
-                    precision={row.precision}
-                  />
-                </td>
-                <td className="px-3 py-3 max-[22.5rem]:px-1">
-                  <Side
-                    value={row.valueB}
-                    status={row.statusB}
-                    unit={row.unit}
-                    precision={row.precision}
-                    badge={row.statusB !== row.statusA}
-                  />
-                </td>
-                <td className="hidden px-3 py-3 lg:table-cell">
-                  {row.change && (
-                    <ChangeLabel
-                      change={row.change}
-                      precision={row.precision}
+              <Fragment key={row.markerKey}>
+                <tr className="align-top [&>*]:border-b">
+                  <th scope="row" className="py-3 pr-3 pl-4 text-left font-normal">
+                    <Link
+                      to="/trends/$markerKey"
+                      params={{ markerKey: row.markerKey }}
+                      className="font-medium break-words underline-offset-4 hover:underline"
+                    >
+                      {row.name}
+                    </Link>
+                    <Verdict row={row} className="mt-1 lg:hidden" />
+                  </th>
+                  <td className="px-3 py-3 max-[22.5rem]:px-1">
+                    <Side
+                      value={row.valueA}
+                      status={row.statusA}
                       unit={row.unit}
-                      className="whitespace-normal text-muted-foreground"
+                      precision={row.precision}
                     />
-                  )}
-                </td>
-                <td className="hidden py-3 pr-4 pl-3 lg:table-cell">
-                  <Verdict row={row} />
-                </td>
-              </tr>
+                  </td>
+                  <td className="px-3 py-3 max-[22.5rem]:px-1">
+                    <Side
+                      value={row.valueB}
+                      status={row.statusB}
+                      unit={row.unit}
+                      precision={row.precision}
+                      badge={row.statusB !== row.statusA}
+                    />
+                  </td>
+                  <td className="hidden px-3 py-3 lg:table-cell">
+                    {row.change && row.comparisonUnchecked !== true && (
+                      <ChangeLabel
+                        change={row.change}
+                        precision={row.precision}
+                        unit={row.unit}
+                        className="whitespace-normal text-muted-foreground"
+                      />
+                    )}
+                  </td>
+                  <td className="hidden py-3 pr-4 pl-3 lg:table-cell">
+                    <Verdict row={row} />
+                  </td>
+                </tr>
+                {row.comparisonUnchecked === true && (
+                  <tr>
+                    <td colSpan={5} className="border-b px-4 py-2 text-sm text-muted-foreground">
+                      <ComparisonCaveat />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         ))}

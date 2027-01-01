@@ -1,12 +1,11 @@
 import { expect, test } from "vitest";
 import type { ReportHeader, TrendDetail, TrendItem } from "../types";
 import { activeFilterCount } from "../components/trend-controls";
-import { summaryLine } from "./comparison";
+import { reportLabels, summaryLine } from "./comparison";
 import {
   displayDirection,
   formatChange,
   matchesTrend,
-  reportLabels,
   roundsToNoChange,
   sortTrends,
   sparklinePoints,
@@ -128,6 +127,17 @@ test("a trend row shows only when it passes every active filter", () => {
   expect(matchesTrend(row, { direction: "worsening", status: "risk" })).toBe(false);
   expect(matchesTrend(row, { category: "kidney", direction: "worsening" })).toBe(false);
   expect(matchesTrend({ ...row, latestStatus: "unknown" }, { status: "watch" })).toBe(false);
+});
+
+test("an unchecked comparison can pass the worsening filter but cannot pass the improving filter", () => {
+  const row = {
+    ...item("Hb", -0.1),
+    comparisonUnchecked: true as const,
+    precision: 0,
+    change: { absolute: -0.01, percent: -0.1 },
+  };
+  expect(matchesTrend({ ...row, direction: "worsening" }, { direction: "worsening" })).toBe(true);
+  expect(matchesTrend({ ...row, direction: "improving" }, { direction: "improving" })).toBe(false);
 });
 
 test("a short change hides the percent when the absolute change rounds to zero", () => {

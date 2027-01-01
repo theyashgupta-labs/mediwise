@@ -1,6 +1,11 @@
 import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
-import type { CompareRow, Comparison } from "../types";
+import { uniqueLabels } from "@/modules/reports";
+import type { CompareRow, Comparison, ReportHeader } from "../types";
+
+export function reportLabels(reports: ReportHeader[]) {
+  return uniqueLabels(reports, "compare");
+}
 
 export function summaryLine(summary: Comparison["summary"]) {
   const t = trendsMessages(getT()).summary;

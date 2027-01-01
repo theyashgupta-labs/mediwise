@@ -121,12 +121,6 @@ export function TrendConflictList<T extends object>({
   );
 }
 
-export function trendMarkers(data: Trends | null | undefined) {
-  return (
-    data && [...data.markers, ...(data.conflictMarkers ?? []), ...(data.textConflictMarkers ?? [])]
-  );
-}
-
 export function pointDay(point: Pick<Point, "collectedAt" | "createdAt">) {
   return (point.collectedAt ?? point.createdAt).slice(0, 10);
 }

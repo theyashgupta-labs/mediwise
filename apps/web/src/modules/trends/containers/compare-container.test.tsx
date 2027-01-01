@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
@@ -109,6 +109,73 @@ function kidneyComparison() {
     groups: [{ key: "kidney", label: "Kidney", rows }],
   };
 }
+
+const comparisonCaveat =
+  "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+
+test.each(["checked", "unchecked", "fallback"])(
+  "a %s comparison preserves the readings, verdict and summary across layouts",
+  async (kind) => {
+    const data = kidneyComparison();
+    const compared = {
+      ...row("Creatinine", "unknown", "risk", "worsened"),
+      ...(kind !== "checked" && { comparisonUnchecked: true }),
+      ...(kind === "fallback" && { valueA: null, change: null }),
+    };
+    familyNetwork({
+      "GET /compare": () => ({
+        ...data,
+        groups: [{ key: "kidney", label: "Kidney", rows: [compared] }],
+      }),
+    });
+    await renderApp("/compare");
+
+    const link = await screen.findByRole("link", { name: "Creatinine" });
+    const rendered = within(link.closest("tr")!);
+    expect(rendered.getAllByText("Worsened")).toHaveLength(2);
+    expect(rendered.getByText("Unknown")).toBeTruthy();
+    expect(rendered.getByText("Risk")).toBeTruthy();
+    expect(rendered.getByText(kind === "fallback" ? "No value" : "100")).toBeTruthy();
+    expect(rendered.getByText("120")).toBeTruthy();
+    expect(screen.getByTestId("compare-summary").textContent).toContain("1 worsened");
+    expect(screen.getByTestId("compare-show").textContent).toBe(messages.en.common.showAll(1));
+    if (kind === "checked") {
+      expect(screen.getByText(/\+20 mg\/dL \(\+20%\)/)).toBeTruthy();
+      expect(screen.queryByText(comparisonCaveat)).toBeNull();
+    } else {
+      expect(await screen.findByText(comparisonCaveat)).toBeTruthy();
+      expect(screen.queryByText(/\+20 mg\/dL \(\+20%\)/)).toBeNull();
+    }
+  },
+);
+
+test.each([true, false])(
+  "the empty changed-only view uses the unchecked comparison caveat when flagged: %s",
+  async (flagged) => {
+    const data = kidneyComparison();
+    const compared = {
+      ...row("Creatinine", "unknown", "optimal", "same"),
+      ...(flagged && { comparisonUnchecked: true }),
+    };
+    familyNetwork({
+      "GET /compare": () => ({
+        ...data,
+        summary: { ...data.summary, worsened: 0, same: 1 },
+        groups: [{ key: "kidney", label: "Kidney", rows: [compared] }],
+      }),
+    });
+    await renderApp("/compare");
+
+    const noChange = messages.en.trends.compare.noChange;
+    expect(await screen.findByText(flagged ? comparisonCaveat : noChange)).toBeTruthy();
+    expect(screen.queryByText(flagged ? noChange : comparisonCaveat)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+
+    await userEvent.click(screen.getByTestId("compare-show"));
+    expect(await screen.findByRole("link", { name: "Creatinine" })).toBeTruthy();
+    if (flagged) expect(await screen.findByText(comparisonCaveat)).toBeTruthy();
+  },
+);
 
 test("a missing trend keeps old comparison rows hidden when the next comparison fails", async () => {
   let failed = false;
