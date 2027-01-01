@@ -1,11 +1,12 @@
 import { expect, test } from "vitest";
 import type { ReportHeader, TrendDetail, TrendItem } from "../types";
 import { activeFilterCount } from "../components/trend-controls";
-import { reportLabels, summaryLine } from "./comparison";
+import { summaryLine } from "./comparison";
 import {
   displayDirection,
   formatChange,
   matchesTrend,
+  reportLabels,
   roundsToNoChange,
   sortTrends,
   sparklinePoints,
@@ -218,4 +219,9 @@ test("the worsening filter keeps the rounded warning for an unknown study endpoi
   };
   expect(displayDirection(assessed)).toBe("stable");
   expect(matchesTrend(assessed, { direction: "worsening" })).toBe(false);
+});
+
+test("a marker without a percent sorts after small changes and zero changes", () => {
+  const sorted = sortTrends([item("Missing", null), item("Zero", 0), item("Small", 0.5)], "change");
+  expect(sorted.map(({ name }) => name)).toEqual(["Small", "Zero", "Missing"]);
 });

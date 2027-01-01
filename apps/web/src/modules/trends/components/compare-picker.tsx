@@ -2,7 +2,7 @@ import { Field } from "@/common/components/controls/field";
 import { Select, SelectItem } from "@/common/components/controls/select";
 import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
-import { reportLabels } from "../config/comparison";
+import { reportLabels } from "../config/trends";
 import type { ReportHeader } from "../types";
 
 type ComparePickerProps = {

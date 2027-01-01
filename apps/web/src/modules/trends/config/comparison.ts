@@ -1,7 +1,6 @@
 import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
-import { uniqueLabels } from "@/modules/reports";
-import type { CompareRow, Comparison, ReportHeader } from "../types";
+import type { CompareRow, Comparison } from "../types";
 
 export function summaryLine(summary: Comparison["summary"]) {
   const t = trendsMessages(getT()).summary;
@@ -22,7 +21,3 @@ export const verdictStyles: Record<CompareRow["verdictChange"], string> = {
   new: "text-foreground",
   gone: "text-muted-foreground",
 };
-
-export function reportLabels(reports: ReportHeader[]) {
-  return uniqueLabels(reports, "compare");
-}

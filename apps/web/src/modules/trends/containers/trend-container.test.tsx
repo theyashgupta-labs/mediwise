@@ -756,3 +756,68 @@ test("an older mixed conflict shows each alternative once and keeps the numeric 
   expect(screen.getByTestId("trend-point-first")).toBeTruthy();
   expect(screen.getByTestId("trend-point-third")).toBeTruthy();
 });
+
+test.each([false, true])(
+  "a merged day preserves its report and warning, later numeric conflict %s",
+  async (laterNumeric) => {
+    const date = "2026-01-01";
+    const primary = { ...point("primary", date, 12), collectedAt: null, status: "optimal" };
+    const alternative = {
+      reportId: "numeric",
+      value: 5,
+      unit: trend.unit,
+      status: "watch",
+      labName: "Lab B",
+    };
+    const mixed = {
+      ...primary,
+      conflict: { unit: trend.unit, readings: [alternative] },
+    };
+    const later = {
+      ...point("later", "2026-01-02", 2),
+      conflict: { unit: trend.unit, readings: [{ ...alternative, reportId: "later-alt" }] },
+    };
+    network(
+      () => ({
+        ...trend,
+        name: "Anti-HBs",
+        points: laterNumeric ? [mixed, later] : [mixed],
+        conflicting: true,
+        textConflicts: [
+          {
+            date,
+            readings: [
+              alternative,
+              { ...alternative, reportId: "other", value: 12, status: "optimal" },
+            ],
+            textReadings: [
+              { reportId: "text", valueText: "<10", status: "watch", labName: "Lab C" },
+            ],
+          },
+        ],
+      }),
+      missing,
+    );
+
+    await renderApp("/trends/tsh");
+    const earlier = await screen.findByRole("link", { name: /Open the report.*<10/ });
+    const dateLink = screen.getByRole("link", { name: /Open the report.*Uploaded on 1 Jan 2026/ });
+    expect(dateLink.getAttribute("href")).toBe("/reports/primary");
+    expect(
+      within(earlier.parentElement!)
+        .getByRole("link", { name: /5.*Lab B/ })
+        .getAttribute("href"),
+    ).toBe("/reports/numeric");
+    if (laterNumeric) {
+      const laterValue = screen.getByRole("link", {
+        name: /Uploaded on 2 Jan 2026|Open the report.*2 Jan 2026/,
+      });
+      expect(
+        earlier.compareDocumentPosition(laterValue) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.getByText(messages.en.trends.earlierConflict)).toBeTruthy();
+    } else {
+      expect(screen.getByText(messages.en.trends.conflict)).toBeTruthy();
+    }
+  },
+);

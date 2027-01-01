@@ -17,12 +17,7 @@ import { ChangeLabel } from "../components/change-label";
 import { LabNote } from "../components/lab-note";
 import { RecentTrendConflicts } from "../components/trend-conflict";
 import { TrendPoints } from "../components/trend-points";
-import {
-  directionStyles,
-  displayedValueCount,
-  displayDirection,
-  displayUnit,
-} from "../config/trends";
+import { displayedValueCount, displayDirection, displayUnit } from "../config/trends";
 import { useTrend } from "../hooks/use-trends";
 
 const route = getRouteApi("/_app/trends/$markerKey");
@@ -115,7 +110,14 @@ export function TrendContainer() {
                 change={data.change}
                 precision={data.precision}
                 unit={data.unit}
-                className={cn("text-base", directionStyles[direction])}
+                className={cn(
+                  "text-base",
+                  direction === "stable"
+                    ? "text-muted-foreground"
+                    : direction === "worsening"
+                      ? "text-risk"
+                      : "text-optimal",
+                )}
               />
             )}
             <span className="text-muted-foreground">{t.detail.sinceBefore}</span>

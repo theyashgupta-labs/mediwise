@@ -3,13 +3,15 @@ import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { markersMessages } from "@/config/messages/markers";
 import { formatValue, roundedDelta } from "@/modules/markers";
-import type { Change, Direction, TrendDetail, TrendItem, TrendSearch, TrendSort } from "../types";
-
-export const directionStyles: Record<Direction, string> = {
-  improving: "text-optimal",
-  worsening: "text-risk",
-  stable: "text-muted-foreground",
-};
+import { uniqueLabels } from "@/modules/reports";
+import type {
+  Change,
+  ReportHeader,
+  TrendDetail,
+  TrendItem,
+  TrendSearch,
+  TrendSort,
+} from "../types";
 
 /** Returns the unit to print, or nothing for a ratio. */
 export function displayUnit(unit: string | null) {
@@ -30,10 +32,11 @@ export function displayDirection({
   direction,
   conflicting,
   conflictDirection,
+  textConflicts,
   category,
   points,
 }: TrendItem | TrendDetail) {
-  if (conflicting || conflictDirection === null) {
+  if (conflicting || conflictDirection === null || (!change && textConflicts?.length)) {
     return direction === "worsening" ? direction : null;
   }
   return change &&
@@ -87,7 +90,7 @@ const collator = new Intl.Collator();
 export function sortTrends(items: TrendItem[], sort: TrendSort) {
   const byName = (a: TrendItem, b: TrendItem) => collator.compare(a.name, b.name);
   if (sort === "name") return items.toSorted(byName);
-  const size = (item: TrendItem) => Math.abs(item.change?.percent ?? -1);
+  const size = ({ change }: TrendItem) => (change?.percent == null ? -1 : Math.abs(change.percent));
   return items.toSorted((a, b) => size(b) - size(a) || byName(a, b));
 }
 
@@ -114,10 +117,10 @@ export function conflictReadings(point: TrendItem["points"][number], earlier: bo
   const { conflict, reportId, value, status, labName } = point;
   if (!conflict) return [];
   if (!earlier) return conflict.readings;
-  const primary = conflict.primary;
-  if (primary) return [primary, ...conflict.readings];
-  if (status === "unknown") return conflict.readings;
-  return [{ reportId, value, unit: conflict.unit, status, labName }, ...conflict.readings];
+  const primary =
+    conflict.primary ??
+    (status === "unknown" ? null : { reportId, value, unit: conflict.unit, status, labName });
+  return primary ? [primary, ...conflict.readings] : conflict.readings;
 }
 
 export function matchesTrend(item: TrendItem, { category, direction, status }: TrendSearch) {
@@ -130,10 +133,11 @@ export function matchesTrend(item: TrendItem, { category, direction, status }: T
       item.textConflicts?.some(({ readings, textReadings }) =>
         [...readings, ...(textReadings ?? [])].some((reading) => reading.status === status),
       ) ||
-      item.points.slice(-2).some((point) => {
-        const readings = conflictReadings(point, point !== latest);
-        return readings.some((reading) => reading.status === status);
-      }))
+      item.points
+        .slice(-2)
+        .some((point) =>
+          conflictReadings(point, point !== latest).some((reading) => reading.status === status),
+        ))
   );
 }
 
@@ -158,7 +162,7 @@ export function readingKey({
 export function displayedValueCount({ points, unit, textConflicts }: TrendItem) {
   if (!textConflicts?.length) return points.length;
   const numeric = points.flatMap((point) => [
-    readingKey({ ...point, unit, ...point.conflict?.primary }),
+    readingKey(point.conflict?.primary ?? { ...point, unit }),
     ...point.sameDay.map((reading) => readingKey({ ...reading, unit })),
     ...(point.conflict?.readings ?? []).map(readingKey),
   ]);
@@ -167,4 +171,8 @@ export function displayedValueCount({ points, unit, textConflicts }: TrendItem) 
     ...(textReadings ?? []),
   ]);
   return new Set([...numeric, ...disputed]).size;
+}
+
+export function reportLabels(reports: ReportHeader[]) {
+  return uniqueLabels(reports, "compare");
 }

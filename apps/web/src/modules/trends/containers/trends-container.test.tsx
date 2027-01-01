@@ -387,7 +387,7 @@ test.each(["en", "hi"] as const)(
     };
     familyNetwork({
       "GET /trends": ({ path }) => {
-        expect(path).toContain("textConflicts=1");
+        expect(path).not.toContain("textConflicts");
         return {
           reportCount: 2,
           categories: [],
@@ -476,5 +476,68 @@ test.each(["en", "hi"] as const)(
     expect(
       within(watchRegion.getByTestId("watch-row")).getByText(t.common.status.risk),
     ).toBeTruthy();
+  },
+);
+
+test.each([false, true])(
+  "a text disagreement without a comparison has no direction, numeric point %s",
+  async (numeric) => {
+    familyNetwork({
+      "GET /trends": () => ({
+        reportCount: 3,
+        categories: [],
+        markers: [],
+        attention: [],
+        textConflictMarkers: [
+          {
+            ...marker(1),
+            name: "HBsAg",
+            markerKey: "hbsag",
+            unit: null,
+            latestStatus: numeric ? "optimal" : "unknown",
+            change: null,
+            direction: "stable",
+            suggestion: null,
+            points: numeric
+              ? [
+                  {
+                    reportId: "later",
+                    collectedAt: "2026-01-02",
+                    createdAt: "2026-01-02T12:00:00Z",
+                    value: 0.5,
+                    status: "optimal",
+                    labName: null,
+                    labRange: null,
+                    calibratedRange: null,
+                    labChange: false,
+                    sameDay: [],
+                    linked: false,
+                    episode: null,
+                  },
+                ]
+              : [],
+            textConflicts: [
+              {
+                date: "2026-01-01",
+                readings: [],
+                textReadings: [
+                  { reportId: "a", valueText: "Negative", status: "optimal", labName: null },
+                  { reportId: "b", valueText: "Positive", status: "risk", labName: null },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const { navigate } = await renderApp("/trends");
+    const row = await screen.findByTestId("trend-row");
+    expect.soft(row.textContent).not.toContain(text.direction.stable);
+    expect.soft(row.textContent).not.toContain(messages.en.markers.noChange);
+    if (!numeric) expect.soft(screen.queryByText(text.watch.none)).toBeNull();
+
+    await navigate("/trends?direction=stable");
+    expect(await screen.findByText(text.list.noMatchTitle)).toBeTruthy();
   },
 );
