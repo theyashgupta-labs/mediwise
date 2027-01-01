@@ -1844,6 +1844,24 @@ test("equal text in two reports and earlier disagreements preserve the review an
   expect(store.create).toHaveBeenCalledOnce();
 });
 
+test("POST explains the conflict when it disappears before the intro can run", async ({
+  onTestFinished,
+}) => {
+  const mock = vi.spyOn(store.trendsRepo, "listMarkerRows");
+  onTestFinished(() => mock.mockRestore());
+  hbsagText(textResult("r3", "Negative", "optimal"), textResult("r3", "Positive", "risk"));
+  const initialRows = await store.trendsRepo.listMarkerRows("alice", profileId);
+  store.rows.splice(-2);
+  mock.mockResolvedValueOnce(initialRows);
+
+  const { status, body } = await writeIntro();
+  expect(status).toBe(200);
+  expect(body).not.toHaveProperty("conflicts");
+  expect(store.create).not.toHaveBeenCalled();
+  expect(store.intros.has(profileId)).toBe(false);
+  expect(body.intro).toEqual(["We paused the intro because readings disagreed."]);
+});
+
 test("Year Review keeps the numeric Vitamin D warning and adds same-day text evidence", async () => {
   store.rows.splice(0);
   const markerKey = "vitamin_d";

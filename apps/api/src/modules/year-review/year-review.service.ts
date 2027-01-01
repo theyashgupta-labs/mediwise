@@ -430,6 +430,12 @@ async function loadReview(userId: string, profileId: string) {
   };
 }
 
+function pausedConflictIntro({
+  conflicts,
+}: Awaited<ReturnType<typeof loadReview>>["presentation"]) {
+  return conflicts ? null : ["We paused the intro because readings disagreed."];
+}
+
 /** Hash model, prompt and facts so changed inputs invalidate the intro. */
 async function cachedIntro(profileId: string, input: ReviewInput, hash: string | null) {
   if (hash === null) return engineIntro(input);
@@ -462,7 +468,8 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     const { review, reportIds, presentation, hasConflicts } = loaded;
     const conflict = hadConflicts || hasConflicts;
     if (needsEngineIntro(loaded)) {
-      return { ...review, ...presentation, intro: conflict ? null : engineIntro(loaded) };
+      const intro = conflict ? pausedConflictIntro(presentation) : engineIntro(loaded);
+      return { ...review, ...presentation, intro };
     }
     const facts = reviewFacts(review);
     const hash = introHash(model, facts);
@@ -482,10 +489,16 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     }
 
     if (conflict) {
-      if (pending.value === undefined) return { ...review, ...presentation, intro: null };
+      if (pending.value === undefined) {
+        return { ...review, ...presentation, intro: pausedConflictIntro(presentation) };
+      }
       await save(pending.value);
       const latest = await loadReview(userId, profileId);
-      return { ...latest.review, ...latest.presentation, intro: null };
+      return {
+        ...latest.review,
+        ...latest.presentation,
+        intro: pausedConflictIntro(latest.presentation),
+      };
     }
 
     const stored = await cachedIntro(profileId, loaded, hash);
