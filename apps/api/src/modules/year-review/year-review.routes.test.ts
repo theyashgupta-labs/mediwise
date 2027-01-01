@@ -35,6 +35,8 @@ const store = vi.hoisted(() => {
     markerKey: string;
     value: number | null;
     valueText?: string;
+    source?: "study";
+    performedAt?: string | null;
     unit: string | null;
     status: "optimal" | "watch" | "risk" | null;
   };
@@ -179,7 +181,10 @@ type Review = {
   stillAtRisk: { markerKey: string; from: Reading; to: Reading }[];
   measuredOnce: ({ markerKey: string } & Reading)[];
   intro: string[] | null;
-  conflicts?: unknown;
+  conflicts?: {
+    markerKey: string;
+    days: { date: string; readings: { value: number }[] }[];
+  }[];
 };
 
 const app = new Hono<AuthEnv>()
@@ -944,6 +949,188 @@ test.each([
     expect(store.create).not.toHaveBeenCalled();
   },
 );
+
+const ecgDate = "2025-01-10";
+const performed = "2025-01-11";
+const anotherDay = "2025-01-12";
+
+function ecg(reportId: string, value: number, performedAt: string | null, unit = "bpm") {
+  return {
+    reportId,
+    markerKey: "heart_rate",
+    value,
+    unit,
+    status: value >= 150 ? ("risk" as const) : ("optimal" as const),
+    source: "study" as const,
+    performedAt,
+  };
+}
+
+function seedEcgReview(...rows: (typeof store.rows)[number][]) {
+  store.reports[3]!.collectedAt = ecgDate;
+  store.rows.splice(0, store.rows.length, ...rows);
+}
+
+test.each([
+  [
+    "the recent improvement",
+    [ecg("r1", 150, null), ecg("r3", 72, performed), ecg("r3", 150, performed)],
+    "improved",
+    [[ecgDate, [72, 150]]],
+  ],
+  [
+    "kept risk in reverse storage order",
+    [ecg("r1", 150, null), ecg("r3", 150, performed), ecg("r3", 72, performed)],
+    "kept risk",
+    [[ecgDate, [72, 150]]],
+  ],
+  [
+    "the earlier improvement endpoint",
+    [ecg("r2", 150, "2024-09-02"), ecg("r2", 72, "2024-09-02"), ecg("r3", 72, null)],
+    "improved",
+    [["2024-09-01", [72, 150]]],
+  ],
+  [
+    "worsening",
+    [ecg("r1", 72, null), ecg("r3", 150, performed), ecg("r3", 72, performed)],
+    "worsened",
+    [[ecgDate, [72, 150]]],
+  ],
+  [
+    "an existing report-day warning",
+    [ecg("r1", 150, null), ecg("r3", 72, ecgDate), ecg("r3", 150, ecgDate)],
+    "improved",
+    [[ecgDate, [72, 150]]],
+  ],
+  [
+    "separate performed days",
+    [ecg("r3", 72, performed), ecg("r3", 150, anotherDay)],
+    undefined,
+    [],
+  ],
+  [
+    "separate reports sharing a performed day",
+    [ecg("r2", 150, performed), ecg("r3", 72, performed)],
+    "improved",
+    [],
+  ],
+  [
+    "report-day and performed-day disagreements together",
+    [
+      ecg("r3", 65, ecgDate),
+      ecg("r3", 155, ecgDate),
+      ecg("r3", 72, performed),
+      ecg("r3", 150, performed),
+    ],
+    undefined,
+    [[ecgDate, [65, 72, 150, 155]]],
+  ],
+  [
+    "two disputed performed days",
+    [
+      ecg("r3", 72, performed),
+      ecg("r3", 150, performed),
+      ecg("r3", 72, anotherDay),
+      ecg("r3", 155, anotherDay),
+    ],
+    undefined,
+    [[ecgDate, [72, 72, 150, 155]]],
+  ],
+  [
+    "incompatible units",
+    [ecg("r3", 72, performed), ecg("r3", 150, performed, "ms")],
+    undefined,
+    [],
+  ],
+  [
+    "a report outside the window with an in-window performed day",
+    [ecg("r0", 72, performed), ecg("r0", 150, performed), ecg("r3", 72, null)],
+    undefined,
+    [],
+  ],
+  [
+    "missing performed dates",
+    [ecg("r3", 72, null), ecg("r3", 150, null)],
+    undefined,
+    [[ecgDate, [72, 150]]],
+  ],
+] as const)(
+  "Year Review lists the expected ECG evidence for %s",
+  async (_, rows, direction, days) => {
+    seedEcgReview(...rows);
+
+    const { status, body } = await getReview();
+    expect(status).toBe(200);
+    if (direction === "kept risk") {
+      expect(body.stillAtRisk).toMatchObject([
+        { markerKey: "heart_rate", from: { value: 150 }, to: { value: 150 } },
+      ]);
+      expect(body.moved).toEqual([]);
+    } else if (direction) {
+      expect(body.moved).toMatchObject([{ markerKey: "heart_rate", direction }]);
+    }
+    const evidence = body.conflicts?.map(({ markerKey, days }) => ({
+      markerKey,
+      days: days.map(({ date, readings }) => ({
+        date,
+        values: readings.map(({ value }) => value).sort((a, b) => a - b),
+      })),
+    }));
+    expect(evidence).toEqual(
+      days.length
+        ? [{ markerKey: "heart_rate", days: days.map(([date, values]) => ({ date, values })) }]
+        : undefined,
+    );
+  },
+);
+
+test("Year Review keeps the intro hash for a clean performed day and hides a disputed intro", async () => {
+  seedEcgReview(ecg("r1", 150, null), ecg("r3", 72, performed));
+  const hash = await currentYearReviewIntroHash("alice", profileId);
+  expect(hash).toEqual(expect.any(String));
+  const sentences = ["Heart rate on the ECG moved to optimal status."];
+  store.intros.set(profileId, { hash: hash!, sentences, owner: "alice", reportIds: [] });
+  const before = await getReview();
+  expect(before.body.intro).toEqual(sentences);
+
+  store.rows.push(ecg("r3", 150, anotherDay));
+  expect(await currentYearReviewIntroHash("alice", profileId)).toBe(hash);
+  expect(await getReview()).toEqual(before);
+
+  store.rows.push(ecg("r3", 150, performed));
+  const disputed = await getReview();
+  expect(disputed.body).toMatchObject({ intro: null, conflicts: [{ markerKey: "heart_rate" }] });
+  expect(await writeIntro()).toEqual(disputed);
+  expect(await currentYearReviewIntroHash("alice", profileId)).toBe(hash);
+  expect(store.intros.get(profileId)?.sentences).toEqual(sentences);
+  expect(store.create).not.toHaveBeenCalled();
+});
+
+test("Year Review keeps visible text evidence when it adds a performed-day conflict", async () => {
+  const optimal = ecg("r3", 72, performed);
+  const text = { reportId: "r3", markerKey: optimal.markerKey, value: null, unit: null };
+  seedEcgReview(
+    ecg("r1", 150, null),
+    optimal,
+    { ...text, valueText: "Normal", status: "optimal" },
+    { ...text, valueText: "Fast", status: "risk" },
+  );
+  const textReadings = [
+    { reportId: "r3", valueText: "Normal", status: "optimal", labName: null },
+    { reportId: "r3", valueText: "Fast", status: "risk", labName: null },
+  ];
+  expect((await getReview()).body.conflicts).toMatchObject([
+    { markerKey: "heart_rate", days: [{ date: ecgDate, readings: [], textReadings }] },
+  ]);
+
+  store.rows.push(ecg("r3", 150, performed));
+  expect((await getReview()).body.conflicts).toMatchObject([
+    {
+      markerKey: "heart_rate",
+      days: [{ date: ecgDate, readings: [{ value: 72 }, { value: 150 }], textReadings }],
+    },
+  ]);
+});
 
 test("a conflicting write keeps the cached intro when an older paid intro is pending", async () => {
   const user = "conflict-cached-intro";

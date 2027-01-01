@@ -332,12 +332,14 @@ test("Home keeps stable glucose and new B12 patterns after a held-only report", 
 });
 
 test.each([
-  { performedAt: "2026-06-11", withLab: true, disputed: true },
-  { performedAt: null, withLab: true, disputed: true },
-  { performedAt: "2026-06-10", withLab: true, disputed: false },
-  { performedAt: null, withLab: false, disputed: true },
-])("ECG conflict evidence with study date $performedAt and lab $withLab", async (example) => {
-  const { performedAt, withLab, disputed } = example;
+  { performedAt: "2026-06-11", withLab: true, disputed: true, path: "sequence" },
+  { performedAt: null, withLab: true, disputed: true, path: "sequence" },
+  { performedAt: "2026-06-10", withLab: true, disputed: false, path: "sequence" },
+  { performedAt: null, withLab: false, disputed: true, path: "history" },
+  { performedAt: "2026-06-09", withLab: false, disputed: true, bothDated: true, path: "history" },
+  { performedAt: "2026-06-09", withLab: false, disputed: true, bothDated: true, path: "sequence" },
+])("ECG conflict on $performedAt via $path with lab $withLab", async (example) => {
+  const { performedAt, withLab, disputed, bothDated, path } = example;
   const userId = randomUUID();
   const date = "2026-06-11";
   const pulse = {
@@ -358,7 +360,7 @@ test.each([
   const { profileId, reportIds } = await insertDenseHistory(userId, [
     visit("2026-06-10", [withLab ? { ...pulse, value: 150, status: "risk" } : neutral]),
     visit(date, [withLab ? pulse : neutral]),
-    ...(withLab ? [] : [visit("2026-06-12", [neutral])]),
+    ...(path === "sequence" ? [] : [visit("2026-06-12", [neutral])]),
   ]);
   const reportId = reportIds[1]!;
   const reportFileId = randomUUID();
@@ -375,7 +377,12 @@ test.each([
   await db.insert(studies).values({ ...study, id: studyId, pageIndex: 1, performedAt });
   if (!withLab) {
     const firstStudy = randomUUID();
-    await db.insert(studies).values({ ...study, id: firstStudy, pageIndex: 0 });
+    await db.insert(studies).values({
+      ...study,
+      id: firstStudy,
+      pageIndex: 0,
+      performedAt: bothDated ? performedAt : null,
+    });
     await db
       .insert(studyMeasurements)
       .values({ ...marker, studyId: firstStudy, value: 72, status: "optimal" });
@@ -385,7 +392,13 @@ test.each([
 
   await db.insert(studyMeasurements).values({ ...marker, studyId, value: 150, status: "risk" });
   const { conflicts, ...legacy } = await getDashboard(userId, profileId);
-  if (!withLab) expect(legacy).toEqual(before);
+  if (!withLab) {
+    const newestFinding =
+      path === "sequence"
+        ? { reportId, title: "Heart rate on the ECG 150 bpm has risk status" }
+        : before.newestFinding;
+    expect(legacy).toEqual({ ...before, newestFinding });
+  }
   for (const key of ["attention", "patterns", "suggestions"] as const) {
     expect(legacy[key]).toEqual(before[key]);
   }

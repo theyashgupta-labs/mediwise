@@ -336,34 +336,44 @@ export async function currentYearReviewIntroHash(userId: string, profileId: stri
 }
 
 function reviewConflicts(
-  series: Loaded["series"],
-  readings: Awaited<ReturnType<typeof loadSeries>>["readings"],
+  { series, readings, studyDays }: Awaited<ReturnType<typeof loadSeries>>,
   from: string,
-  includeTextConflicts: boolean,
 ) {
-  type Day = NonNullable<ReturnType<typeof watchConflict>>;
-  const byMarker = new Map<string, Day[]>();
-  if (!readings) return [];
-  for (const [key, day] of readings) {
-    const markerKey = day[0]?.markerKey;
-    if (day.length < 2 || !markerKey) continue;
-    const date = key.slice(markerKey.length + 1);
+  let hasConflicts = false;
+  const byMarker = new Map<string, string[]>();
+  if (!readings) return { conflicts: [], hasConflicts };
+  const keys = new Set([...readings.keys(), ...(studyDays?.keys() ?? [])]);
+  for (const key of keys) {
+    if (!studyDays?.has(key) && (readings.get(key)?.length ?? 0) < 2) continue;
+    const separator = key.lastIndexOf(":");
+    const markerKey = key.slice(0, separator);
+    const date = key.slice(separator + 1);
     if (date < from) continue;
-    const conflict = watchConflict(readings, markerKey, date, includeTextConflicts);
-    if (!conflict) continue;
-    const days = byMarker.get(markerKey) ?? [];
-    days.push(conflict);
-    byMarker.set(markerKey, days);
+    const dates = byMarker.get(markerKey) ?? [];
+    dates.push(date);
+    byMarker.set(markerKey, dates);
   }
-  return series.flatMap(({ markerKey, name }) => {
-    const days = byMarker.get(markerKey);
-    if (!days) return [];
-    return [{ markerKey, name, days: days.sort((a, b) => a.date.localeCompare(b.date)) }];
+  const conflicts = series.flatMap((item) => {
+    const { markerKey, name } = item;
+    const dates = byMarker.get(markerKey);
+    if (!dates) return [];
+    const includeText =
+      hasTrendPoints(item) &&
+      !dates.some((date) => watchConflict(readings, markerKey, date, false));
+    const days = dates.sort().flatMap((date) => {
+      const groups = studyDays?.get(`${markerKey}:${date}`)?.values();
+      const conflict = watchConflict(readings, markerKey, date, includeText, groups);
+      hasConflicts ||= !!(conflict || (!includeText && watchConflict(readings, markerKey, date)));
+      return conflict ? [conflict] : [];
+    });
+    return days.length ? [{ markerKey, name, days }] : [];
   });
+  return { conflicts, hasConflicts };
 }
 
 async function loadReview(userId: string, profileId: string) {
-  const { reports, series, readings } = await loadSeries(userId, profileId, true);
+  const loaded = await loadSeries(userId, profileId, true);
+  const { reports, series } = loaded;
   const review = buildYearReview(reports, series);
   if (!review) {
     throw new AppError(404, "A year in review needs two reports from one year");
@@ -371,20 +381,11 @@ async function loadReview(userId: string, profileId: string) {
   const reportIds = reports
     .filter((report) => visitDate(report) >= review.from)
     .map(({ id }) => id);
-  const allConflicts = reviewConflicts(series, readings, review.from, true);
-  const numericConflicts = new Map(
-    reviewConflicts(series, readings, review.from, false).map((item) => [item.markerKey, item]),
-  );
-  const trendKeys = new Set(series.filter(hasTrendPoints).map(({ markerKey }) => markerKey));
-  const conflicts = allConflicts.flatMap((item) => {
-    const numeric = numericConflicts.get(item.markerKey);
-    if (numeric) return [numeric];
-    return trendKeys.has(item.markerKey) ? [item] : [];
-  });
+  const { conflicts, hasConflicts } = reviewConflicts(loaded, review.from);
   return {
     review,
     reportIds,
-    hasConflicts: allConflicts.length > 0,
+    hasConflicts,
     presentation: { ...(conflicts.length > 0 && { conflicts }) },
   };
 }
