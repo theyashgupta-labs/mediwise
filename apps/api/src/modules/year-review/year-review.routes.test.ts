@@ -39,6 +39,8 @@ const store = vi.hoisted(() => {
     performedAt?: string | null;
     unit: string | null;
     status: "optimal" | "watch" | "risk" | null;
+    calibratedLow?: number | null;
+    calibratedHigh?: number | null;
   };
   const reports: Report[] = [];
   const jobs: { userId?: string; outputTokens: number }[] = [];
@@ -816,6 +818,216 @@ describe("cache", () => {
     expect(store.create).toHaveBeenCalledTimes(2);
   });
 });
+
+function annualReading(
+  reportId: string,
+  value: number,
+  status: (typeof store.rows)[number]["status"],
+  unit: string,
+  markerKey = "hemoglobin",
+) {
+  return {
+    reportId,
+    markerKey,
+    unit,
+    value,
+    status,
+    calibratedLow: status && markerKey === "hemoglobin" ? 13 : null,
+    calibratedHigh: status ? (markerKey === "hemoglobin" ? 17 : 15) : null,
+  };
+}
+
+function annualProfile() {
+  const model = env.ANTHROPIC_NARRATIVE_MODEL;
+  env.ANTHROPIC_NARRATIVE_MODEL = "claude-haiku-5-5";
+  onTestFinished(() => {
+    env.ANTHROPIC_NARRATIVE_MODEL = model;
+  });
+  store.rows.splice(0);
+}
+
+function seedAnnualIntro(hash: string, sentences: string[] | null) {
+  store.intros.set(profileId, { hash, sentences, owner: "alice", reportIds: ["r1", "r2", "r3"] });
+}
+
+const mainMixedUnitImprovementHash =
+  "a8ebed751a130494df1146ef7e23ecf299109597a4cdae891057edce6ab1258e";
+
+test.each([
+  {
+    markerKey: "hemoglobin",
+    unit: "gm%",
+    uncheckedUnit: "gm%",
+    values: [8, 14, 12],
+    mainHash: "e45a00ceefe3bc01492e6df96b0f88880c263a9e093aa0b9ee1c67be305b63ef",
+  },
+  {
+    markerKey: "hemoglobin",
+    unit: "g/dL",
+    uncheckedUnit: "gm%",
+    values: [8, 14, 12],
+    mainHash: mainMixedUnitImprovementHash,
+  },
+  {
+    markerKey: "esr",
+    unit: "mm/hr",
+    uncheckedUnit: "mm/h",
+    values: [60, 8, 22],
+    mainHash: "f98e09a61d390ddb8ece4a092d96414ad6d8987f60339e2e9c036dd31bd41808",
+  },
+] as const)(
+  "Year Review withholds improvement for $markerKey in $unit across an unchecked reading",
+  async ({ markerKey, unit, uncheckedUnit, values, mainHash }) => {
+    annualProfile();
+    const [earlier, unchecked, latest] = values;
+    store.rows.push(
+      annualReading("r1", earlier, "risk", unit, markerKey),
+      annualReading("r2", unchecked, null, uncheckedUnit, markerKey),
+      annualReading("r3", latest, "watch", unit, markerKey),
+    );
+    const hash = (await currentYearReviewIntroHash("alice", profileId))!;
+    expect.soft(hash).not.toBe(mainHash);
+    seedAnnualIntro(hash, null);
+    const fallback = (await getReview()).body;
+    expect.soft(fallback.moved).toEqual([]);
+    expect(fallback).not.toHaveProperty("evidence");
+    expect
+      .soft(fallback.intro)
+      .toEqual(["This review covers 3 reports from 2 labs.", "Your score went from 80 to 86."]);
+    seedAnnualIntro(mainHash, ["This marker improved."]);
+    expect.soft((await getReview()).body.intro).toBeNull();
+    expect.soft(store.create).not.toHaveBeenCalled();
+
+    const sentences = [{ text: "This review covers three reports.", citedKeys: [] }];
+    store.create.mockResolvedValueOnce(intro(sentences));
+    expect((await writeIntro()).body.intro).toEqual(sentences.map(({ text }) => text));
+    expect((await writeIntro()).body.intro).toEqual(sentences.map(({ text }) => text));
+    expect(store.create).toHaveBeenCalledOnce();
+    expect(store.drafts).toEqual(["alice"]);
+    const facts = store.create.mock.calls[0]![0].messages[0].content[0].text as string;
+    expect.soft(facts).not.toContain("| improved");
+    expect(facts).toContain("Marker comparisons withheld: 1");
+    expect(store.intros.get(profileId)?.hash).toBe(hash);
+  },
+);
+
+test("Year Review keeps current risk visible without claiming it continued from an unchecked reading", async () => {
+  annualProfile();
+  store.rows.push(annualReading("r1", 14, null, "gm%"), annualReading("r3", 8, "risk", "gm%"));
+  const mainHash = "b06557fe64c16515294168a18cc73030aa3bdff72a3a136641f9aea8582555b6";
+  const hash = (await currentYearReviewIntroHash("alice", profileId))!;
+  expect.soft(hash).not.toBe(mainHash);
+  seedAnnualIntro(hash, null);
+  const fallback = (await getReview()).body;
+  expect(fallback.stillAtRisk).toMatchObject([
+    {
+      markerKey: "hemoglobin",
+      from: { value: 14, status: "unknown" },
+      to: { value: 8, status: "risk" },
+    },
+  ]);
+  expect
+    .soft(fallback.intro)
+    .toEqual(["This review covers 3 reports from 2 labs.", "Your score went from 80 to 86."]);
+  seedAnnualIntro(mainHash, ["Hemoglobin kept risk status."]);
+  expect.soft((await getReview()).body.intro).toBeNull();
+  expect.soft(store.create).not.toHaveBeenCalled();
+
+  const sentences = [
+    { text: "Hemoglobin has risk status in the latest report.", citedKeys: ["hemoglobin"] },
+  ];
+  store.create.mockResolvedValueOnce(intro(sentences));
+  expect((await writeIntro()).body.intro).toEqual(sentences.map(({ text }) => text));
+  expect((await writeIntro()).body.intro).toEqual(sentences.map(({ text }) => text));
+  expect(store.create).toHaveBeenCalledOnce();
+  expect(store.drafts).toEqual(["alice"]);
+  const facts = store.create.mock.calls[0]![0].messages[0].content[0].text as string;
+  const continuedRisk = facts.split("Markers that kept risk status")[1]?.split("\n").slice(1);
+  expect.soft(continuedRisk?.[0]).not.toContain("hemoglobin");
+  expect(facts).toContain("hemoglobin | Hemoglobin | 8 gm% (risk)");
+  expect(store.intros.get(profileId)?.hash).toBe(hash);
+});
+
+test.each([
+  [
+    "improvement with a gap before the review window",
+    "r0",
+    "risk",
+    "watch",
+    "improved",
+    mainMixedUnitImprovementHash,
+  ],
+  [
+    "improvement with a gap before the first compared reading",
+    "r1",
+    "risk",
+    "watch",
+    "improved",
+    mainMixedUnitImprovementHash,
+  ],
+  [
+    "improvement with a checked middle reading",
+    null,
+    "risk",
+    "watch",
+    "improved",
+    mainMixedUnitImprovementHash,
+  ],
+  [
+    "worsening across a gap",
+    "r2",
+    "watch",
+    "risk",
+    "worsened",
+    "a5f7d413c556c8cda35db620c709e2f1e840660c40376a570cef8d6f8af1f9f5",
+  ],
+  [
+    "continued risk across a gap",
+    "r2",
+    "risk",
+    "risk",
+    "same",
+    "47454e15329eafd378d4a51e550f85e0ae2a1d4567a44c3d72885897d5f5427d",
+  ],
+] as const)(
+  "Year Review preserves %s and reuses the main intro",
+  async (_scenario, gap, start, end, direction, mainHash) => {
+    annualProfile();
+    const startReport = gap === "r1" ? "r2" : "r1";
+    const a = start === "risk" ? 8 : 12;
+    const b = end === "risk" ? 8 : 12;
+    store.rows.push(
+      annualReading(startReport, a, start, "g/dL"),
+      annualReading("r3", b, end, "g/dL"),
+      gap ? annualReading(gap, 14, null, "gm%") : annualReading("r2", 10, "watch", "g/dL"),
+    );
+    const hash = (await currentYearReviewIntroHash("alice", profileId))!;
+    expect.soft(hash).toBe(mainHash);
+    seedAnnualIntro(hash, null);
+    const { body } = await getReview();
+    if (direction === "same") {
+      expect(body.moved).toEqual([]);
+      expect(body.stillAtRisk).toMatchObject([
+        { markerKey: "hemoglobin", from: { status: "risk" }, to: { status: "risk" } },
+      ]);
+      expect(body.intro).toContain("1 marker kept risk status.");
+    } else {
+      expect(body.moved).toMatchObject([
+        { markerKey: "hemoglobin", direction, from: { value: a }, to: { value: b } },
+      ]);
+      expect(body.stillAtRisk).toEqual([]);
+      expect(body.intro).toContain(
+        direction === "improved" ? "1 marker moved to a better status." : "1 marker got worse.",
+      );
+    }
+    const sentences = ["The existing intro is current."];
+    seedAnnualIntro(mainHash, sentences);
+    expect.soft((await getReview()).body.intro).toEqual(sentences);
+    expect.soft((await writeIntro()).body.intro).toEqual(sentences);
+    expect(store.create).not.toHaveBeenCalled();
+    expect(store.drafts).toEqual([]);
+  },
+);
 
 test("a queued intro excludes a deleted report from the prompt, review and cache key", async () => {
   store.reports.push({ id: "r4", collectedAt: "2025-04-01", score: 91, labName: "Moon Labs" });

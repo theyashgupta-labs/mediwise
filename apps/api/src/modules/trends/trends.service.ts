@@ -7,6 +7,7 @@ import {
   derived,
   fitsSeries,
   isFlaggedOptimal,
+  isUncheckedPrintedReading,
   isWhiteCell,
   type Marker,
   markers,
@@ -439,6 +440,15 @@ export async function loadSeries(userId: string, profileId: string, includeConfl
   ]);
   const replaced: ReplacedRows = new Map();
   const picked = includeConflicts === "studies" ? pickStudyRows(rows, replaced) : pickRows(rows);
+  const uncheckedReadings = new Map<string, Map<string, { selected: boolean }>>();
+  for (const row of rows) {
+    if (!row.markerKey || !isUncheckedPrintedReading(row)) continue;
+    const byReport =
+      uncheckedReadings.get(row.markerKey) ?? new Map<string, { selected: boolean }>();
+    const primary = picked.get(row.reportId)?.get(row.markerKey);
+    byReport.set(row.reportId, { selected: !!primary && isUncheckedPrintedReading(primary) });
+    uncheckedReadings.set(row.markerKey, byReport);
+  }
   const linked = new Set(pairs);
   const dates = includeConflicts
     ? new Map(ordered.map((report) => [report.id, visitDate(report)]))
@@ -451,12 +461,12 @@ export async function loadSeries(userId: string, profileId: string, includeConfl
     const entry = catalog.get(key)?.entry;
     return entry ? [toSeries(entry, ordered, picked, linked, readings, replaced, plotDays)] : [];
   });
-  return { reports: ordered, series, readings, studyDays };
+  return { reports: ordered, series, readings, studyDays, uncheckedReadings };
 }
 
 export async function listSeries(userId: string, profileId: string) {
-  const { reports, series } = await loadSeries(userId, profileId, false);
-  return { reports, series };
+  const { reports, series, uncheckedReadings } = await loadSeries(userId, profileId, false);
+  return { reports, series, uncheckedReadings };
 }
 
 type Series = ReturnType<typeof toSeries>;
