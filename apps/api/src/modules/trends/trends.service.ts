@@ -444,14 +444,14 @@ export async function loadSeries(userId: string, profileId: string, includeConfl
     ? new Map(ordered.map((report) => [report.id, visitDate(report)]))
     : undefined;
   const readings = dates && readingsByDay(dates, rows);
-  const studyDays =
-    dates && includeConflicts === "studies" ? studyReadingsByDay(dates, rows) : undefined;
+  const studyDays = dates && studyReadingsByDay(dates, rows);
+  const plotDays = includeConflicts === "studies" ? studyDays : undefined;
   const keys = new Set([...picked.values()].flatMap((report) => [...report.keys()]));
   const series = [...keys].sort(byCatalogOrder).flatMap((key) => {
     const entry = catalog.get(key)?.entry;
-    return entry ? [toSeries(entry, ordered, picked, linked, readings, replaced, studyDays)] : [];
+    return entry ? [toSeries(entry, ordered, picked, linked, readings, replaced, plotDays)] : [];
   });
-  return { reports: ordered, series, readings };
+  return { reports: ordered, series, readings, studyDays };
 }
 
 export async function listSeries(userId: string, profileId: string) {
@@ -579,10 +579,11 @@ export function watchConflict(
   markerKey: string,
   date: string,
   includeTextConflicts = true,
+  studyGroups: Iterable<StoredRow[]> = [],
 ) {
-  const day = days.get(`${markerKey}:${date}`);
+  const day = days.get(`${markerKey}:${date}`) ?? [];
   const entry = catalog.get(markerKey)?.entry;
-  if (!day || !entry) return undefined;
+  if (!entry) return undefined;
   const mixed = includeTextConflicts ? dayTextConflict(day) : [];
   const numeric = mixed.flatMap(({ row, value, status }) =>
     value === null ? [] : [{ row, value, status }],
@@ -595,7 +596,10 @@ export function watchConflict(
     seen.add(key);
     return [{ reportId, valueText, status, labName }];
   });
-  const readings = conflictReadings([...dayConflict(entry, day), ...numeric]);
+  const readings = [
+    ...conflictReadings([...dayConflict(entry, day), ...numeric]),
+    ...Array.from(studyGroups).flatMap((group) => conflictReadings(dayConflict(entry, group))),
+  ];
   if (readings.length || textReadings.length)
     return { date, readings, ...(textReadings.length > 0 && { textReadings }) };
 }

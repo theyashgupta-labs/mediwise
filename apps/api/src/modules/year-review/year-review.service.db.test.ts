@@ -113,12 +113,10 @@ test("a late intro cannot restore text after an input report is deleted", async 
   expect(await findIntro(profileId)).toBeNull();
 });
 
-test("an ECG conflict hides the cached review intro and preserves the export", async () => {
+test.each([null, "2026-08-05"])("an ECG conflict on %s preserves the export", async (day) => {
   const userId = randomUUID();
-  const { profileId, reportIds } = await insertDenseHistory(
-    userId,
-    denseHistoryReports("2026-10-13").slice(0, 2),
-  );
+  const history = denseHistoryReports("2026-10-13").slice(0, 2);
+  const { profileId, reportIds } = await insertDenseHistory(userId, history);
   const files = reportIds.map((reportId) => ({
     id: randomUUID(),
     reportId,
@@ -132,6 +130,7 @@ test("an ECG conflict hides the cached review intro and preserves the export", a
     reportFileId: id,
     kind: "ecg" as const,
     pageIndex,
+    performedAt: pageIndex < 2 ? day : null,
   }));
   await db.insert(reportFiles).values(files);
   await db.insert(studies).values(scans);
@@ -182,6 +181,7 @@ test("an ECG conflict hides the cached review intro and preserves the export", a
       markerKey: "heart_rate",
       days: [
         {
+          date: history[0]!.collectedAt,
           readings: expect.arrayContaining([
             expect.objectContaining({ reportId: reportIds[0], value: 72, status: "optimal" }),
             expect.objectContaining({ reportId: reportIds[0], value: 150, status: "risk" }),
