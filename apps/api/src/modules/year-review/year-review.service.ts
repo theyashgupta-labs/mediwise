@@ -29,9 +29,8 @@ import * as repo from "./year-review.repo.js";
 
 type Loaded = Awaited<ReturnType<typeof listSeries>>;
 type Point = Loaded["series"][number]["points"][number];
-type BuiltReview = NonNullable<ReturnType<typeof buildYearReview>>;
-type YearReview = Omit<BuiltReview, "evidence">;
-type ReviewInput = { review: YearReview; evidence: BuiltReview["evidence"] };
+type YearReview = Omit<NonNullable<ReturnType<typeof buildYearReview>>, "currentRiskOnly">;
+type ReviewInput = { review: YearReview; currentRiskOnly: ReadonlySet<string> };
 
 const windowMonths = 13;
 const maxIntroSentences = 4;
@@ -81,7 +80,6 @@ export function buildYearReview(
   const stillAtRisk = [];
   const measuredOnce = [];
   const currentRiskOnly = new Set<string>();
-  let withheldImprovements = 0;
   for (const item of series) {
     const { markerKey, name, unit, precision, points: all, textPoints = [] } = item;
     const texts = textPoints.filter((point) => ids.has(point.reportId));
@@ -121,20 +119,8 @@ export function buildYearReview(
       calibratedLow: latest.calibratedRange?.low ?? null,
       calibratedHigh: latest.calibratedRange?.high ?? null,
     });
-    const unchecked = uncheckedReadings?.get(markerKey);
-    if (change === "improved" && unchecked) {
-      const firstIndex = ids.get(first.reportId)!;
-      const lastIndex = ids.get(latest.reportId)!;
-      const between = [...unchecked.keys()].some((id) => {
-        const index = ids.get(id) ?? -1;
-        return index > firstIndex && index < lastIndex;
-      });
-      if (between) {
-        withheldImprovements++;
-        continue;
-      }
-    }
     const values = { from: reading(first), to: reading(latest) };
+    const unchecked = uncheckedReadings?.get(markerKey);
     if (first.status === "risk" && latest.status === "risk") {
       const previous = points.at(-2)!;
       const recent =
@@ -146,10 +132,16 @@ export function buildYearReview(
         ...((change === "worsened" || recent) && { direction: "worsened" as const }),
       });
     } else if (change === "improved" || change === "worsened") {
-      moved.push({ ...marker, direction: change, ...values });
+      const withheld =
+        change === "improved" &&
+        unchecked &&
+        inWindow
+          .slice(ids.get(first.reportId)! + 1, ids.get(latest.reportId))
+          .some(({ id }) => unchecked.has(id));
+      moved.push({ ...marker, ...(!withheld && { direction: change }), ...values });
     } else if (latest.status === "risk") {
       stillAtRisk.push({ ...marker, ...values, direction: undefined });
-      if (first.status === "unknown" && unchecked?.get(first.reportId)?.selected) {
+      if (first.status === "unknown" && !first.flagged && unchecked?.has(first.reportId)) {
         currentRiskOnly.add(markerKey);
       }
     }
@@ -169,8 +161,13 @@ export function buildYearReview(
     moved,
     stillAtRisk,
     measuredOnce,
-    evidence: { currentRiskOnly, withheldImprovements },
+    currentRiskOnly,
   };
+}
+
+function needsEngineIntro({ review, currentRiskOnly }: ReviewInput) {
+  if (review.unchecked || currentRiskOnly.size) return true;
+  return review.moved.some(({ direction }) => !direction);
 }
 
 function plural(count: number, word: string) {
@@ -178,13 +175,12 @@ function plural(count: number, word: string) {
 }
 
 /** Writes the intro from the review data alone, for when Claude gives no intro that passes the validator. */
-function engineIntro({ review, evidence }: ReviewInput) {
-  const { currentRiskOnly, withheldImprovements } = evidence;
+function engineIntro(input: ReviewInput) {
+  const { review, currentRiskOnly } = input;
   const { score, moved, stillAtRisk, reportCount, labCount } = review;
   const better = moved.filter(({ direction }) => direction === "improved").length;
   const worse =
-    moved.length -
-    better +
+    moved.filter(({ direction }) => direction === "worsened").length +
     stillAtRisk.filter((item) => item.direction === "worsened" && !("recentFrom" in item)).length;
   const recent = stillAtRisk.flatMap((item) =>
     "recentFrom" in item && item.recentFrom
@@ -206,13 +202,20 @@ function engineIntro({ review, evidence }: ReviewInput) {
   if (better > 0) sentences.push(`${plural(better, "marker")} moved to a better status.`);
   if (worse > 0) sentences.push(`${plural(worse, "marker")} got worse.`);
   sentences.push(...recent);
-  const incomplete = review.unchecked || withheldImprovements > 0 || currentRiskOnly.size > 0;
-  if (!incomplete && moved.length === 0 && worse === 0 && recent.length === 0) {
+  if (!needsEngineIntro(input) && moved.length === 0 && worse === 0 && recent.length === 0) {
     sentences.push("No marker moved to a different status.");
   }
   const continuedRisk = stillAtRisk.length - currentRiskOnly.size;
   if (continuedRisk > 0) {
     sentences.push(`${plural(continuedRisk, "marker")} kept risk status.`);
+  }
+  for (const { name } of stillAtRisk.filter((row) => currentRiskOnly.has(row.markerKey))) {
+    sentences.push(`${name} has risk status in the latest reading.`);
+  }
+  for (const { name } of moved.filter(({ direction }) => !direction)) {
+    sentences.push(
+      `We cannot confirm the change in ${name} because we could not check a reading between these results.`,
+    );
   }
   return sentences;
 }
@@ -273,8 +276,7 @@ function introTool(keys: string[]): Anthropic.Tool {
   };
 }
 
-function reviewFacts({ review, evidence }: ReviewInput) {
-  const { currentRiskOnly, withheldImprovements } = evidence;
+function reviewFacts(review: YearReview) {
   const value = (reading: { value: number | string; status: string }, unit: string | null) => {
     const status = reading.status === "unknown" ? "no status" : reading.status;
     if (typeof reading.value === "string") return status;
@@ -291,8 +293,7 @@ function reviewFacts({ review, evidence }: ReviewInput) {
         `${m.markerKey} | ${m.name} | ${value(m.from, m.unit)} | ${value(m.to, m.unit)} | ${m.direction}`,
     ),
     "Markers that kept risk status (key | name | earlier value | last value | change):",
-    ...review.stillAtRisk.flatMap((m) => {
-      if (currentRiskOnly.has(m.markerKey)) return [];
+    ...review.stillAtRisk.map((m) => {
       const marker = `${m.markerKey} | ${m.name}`;
       if ("recentFrom" in m && m.recentFrom) {
         const dated = (point: typeof m.from) => `${value(point, m.unit)} on ${point.date}`;
@@ -306,17 +307,6 @@ function reviewFacts({ review, evidence }: ReviewInput) {
     "Markers measured once, with no trend (key | name | value):",
     ...review.measuredOnce.map((m) => `${m.markerKey} | ${m.name} | ${value(m, m.unit)}`),
   ];
-  if (withheldImprovements > 0) {
-    lines.push(`Marker comparisons withheld: ${withheldImprovements} due to missing status.`);
-  }
-  if (currentRiskOnly.size > 0) {
-    lines.push(
-      "Latest risk where the first reading had no status (key | name | last value):",
-      ...review.stillAtRisk
-        .filter(({ markerKey }) => currentRiskOnly.has(markerKey))
-        .map((m) => `${m.markerKey} | ${m.name} | ${value(m.to, m.unit)}`),
-    );
-  }
   return lines.join("\n");
 }
 
@@ -324,7 +314,7 @@ async function writeIntro(
   facts: string,
   keys: string[],
   usage: StepUsage,
-  hasConflict: () => Promise<boolean>,
+  shouldStop: () => Promise<boolean>,
 ) {
   const allowed = new Set(keys);
   const tool = introTool(keys);
@@ -332,7 +322,7 @@ async function writeIntro(
   const ask = "Write the intro for this year in review with the write_intro tool.";
   const rejected: NarrativeProblem["rule"][] = [];
   const result = await redraft<string[] | null>(2, ask, async (text) => {
-    if (text !== ask && (await hasConflict())) return { value: null };
+    if (text !== ask && (await shouldStop())) return { value: null };
     const input = await callTool(tool, system, [factsBlock, { type: "text", text }], usage);
     const parsed = introSchema.safeParse(input);
     let problems: NarrativeProblem[];
@@ -365,6 +355,10 @@ function introHash(model: string, facts: string) {
   return createHash("sha256").update(`${model}\n${system}\n${facts}`).digest("hex");
 }
 
+function reviewIntroHash(input: ReviewInput, model = env.ANTHROPIC_NARRATIVE_MODEL) {
+  return needsEngineIntro(input) ? null : introHash(model, reviewFacts(input.review));
+}
+
 export async function currentYearReviewIntroHash(userId: string, profileId: string) {
   const loaded = await listSeries(userId, profileId).catch((error: unknown) => {
     if (error instanceof AppError && error.status === 404) return null;
@@ -372,11 +366,8 @@ export async function currentYearReviewIntroHash(userId: string, profileId: stri
   });
   if (!loaded) return null;
   const review = buildYearReview(loaded.reports, loaded.series, loaded.uncheckedReadings);
-  if (!review || review.unchecked) return null;
-  return introHash(
-    env.ANTHROPIC_NARRATIVE_MODEL,
-    reviewFacts({ review, evidence: review.evidence }),
-  );
+  if (!review) return null;
+  return reviewIntroHash({ review, currentRiskOnly: review.currentRiskOnly });
 }
 
 function reviewConflicts(
@@ -422,14 +413,14 @@ async function loadReview(userId: string, profileId: string) {
   if (!built) {
     throw new AppError(404, "A year in review needs two reports from one year");
   }
-  const { evidence, ...review } = built;
+  const { currentRiskOnly, ...review } = built;
   const reportIds = reports
     .filter((report) => visitDate(report) >= review.from)
     .map(({ id }) => id);
   const { conflicts, hasConflicts } = reviewConflicts(loaded, review.from);
   return {
     review,
-    evidence,
+    currentRiskOnly,
     reportIds,
     hasConflicts,
     presentation: { ...(conflicts.length > 0 && { conflicts }) },
@@ -437,8 +428,8 @@ async function loadReview(userId: string, profileId: string) {
 }
 
 /** Hash model, prompt and facts so changed inputs invalidate the intro. */
-async function cachedIntro(profileId: string, input: ReviewInput, hash: string) {
-  if (input.review.unchecked) return engineIntro(input);
+async function cachedIntro(profileId: string, input: ReviewInput, hash: string | null) {
+  if (hash === null) return engineIntro(input);
   const cached = await repo.findIntro(profileId);
   if (cached?.hash !== hash) return null;
   return cached.sentences ?? engineIntro(input);
@@ -448,7 +439,7 @@ async function cachedIntro(profileId: string, input: ReviewInput, hash: string) 
 export async function getYearReview(userId: string, profileId: string) {
   const loaded = await loadReview(userId, profileId);
   const { review, presentation, hasConflicts } = loaded;
-  const hash = introHash(env.ANTHROPIC_NARRATIVE_MODEL, reviewFacts(loaded));
+  const hash = reviewIntroHash(loaded);
   const intro = hasConflicts ? null : await cachedIntro(profileId, loaded, hash);
   return { ...review, ...presentation, intro };
 }
@@ -459,14 +450,18 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
   const initial = await loadReview(userId, profileId);
   const { review: initialReview, presentation: preview, hasConflicts: hadConflicts } = initial;
   const model = env.ANTHROPIC_NARRATIVE_MODEL;
-  const initialHash = introHash(model, reviewFacts(initial));
+  const initialHash = reviewIntroHash(initial, model);
   const cached = await cachedIntro(profileId, initial, initialHash);
   if (cached) return { ...initialReview, ...preview, intro: hadConflicts ? null : cached };
 
   return runPaidCall(userId, async () => {
     const loaded = await loadReview(userId, profileId);
     const { review, reportIds, presentation, hasConflicts } = loaded;
-    const facts = reviewFacts(loaded);
+    const conflict = hadConflicts || hasConflicts;
+    if (needsEngineIntro(loaded)) {
+      return { ...review, ...presentation, intro: conflict ? null : engineIntro(loaded) };
+    }
+    const facts = reviewFacts(review);
     const hash = introHash(model, facts);
     const pending = pendingSave<string[] | null>("intro", userId, profileId, hash, reportIds);
     async function save(sentences: string[] | null) {
@@ -483,7 +478,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
       return sentences;
     }
 
-    if (hadConflicts || hasConflicts) {
+    if (conflict) {
       if (pending.value === undefined) return { ...review, ...presentation, intro: null };
       await save(pending.value);
       const latest = await loadReview(userId, profileId);
@@ -507,7 +502,7 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
           userId,
           writeIntro(facts, keys, usage, () =>
             loadReview(userId, profileId).then(
-              ({ hasConflicts }) => hasConflicts,
+              (latest) => latest.hasConflicts || needsEngineIntro(latest),
               () => {
                 reloadFailed = true;
                 return true;
@@ -530,10 +525,9 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     if (latest.hasConflicts) {
       return { ...latest.review, ...latest.presentation, intro: null };
     }
-    const latestHash = introHash(model, reviewFacts(latest));
+    const latestHash = reviewIntroHash(latest, model);
     const members = new Set(reportIds);
     const unchanged =
-      !latest.review.unchecked &&
       latestHash === hash &&
       latest.reportIds.length === members.size &&
       latest.reportIds.every((id) => members.has(id));

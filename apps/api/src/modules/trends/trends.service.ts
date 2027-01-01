@@ -440,14 +440,12 @@ export async function loadSeries(userId: string, profileId: string, includeConfl
   ]);
   const replaced: ReplacedRows = new Map();
   const picked = includeConflicts === "studies" ? pickStudyRows(rows, replaced) : pickRows(rows);
-  const uncheckedReadings = new Map<string, Map<string, { selected: boolean }>>();
+  const uncheckedReadings = new Map<string, Set<string>>();
   for (const row of rows) {
     if (!row.markerKey || !isUncheckedPrintedReading(row)) continue;
-    const byReport =
-      uncheckedReadings.get(row.markerKey) ?? new Map<string, { selected: boolean }>();
-    const primary = picked.get(row.reportId)?.get(row.markerKey);
-    byReport.set(row.reportId, { selected: !!primary && isUncheckedPrintedReading(primary) });
-    uncheckedReadings.set(row.markerKey, byReport);
+    const reportIds = uncheckedReadings.get(row.markerKey) ?? new Set<string>();
+    reportIds.add(row.reportId);
+    uncheckedReadings.set(row.markerKey, reportIds);
   }
   const linked = new Set(pairs);
   const dates = includeConflicts
