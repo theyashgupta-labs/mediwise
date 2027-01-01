@@ -20,6 +20,7 @@ import {
   isPrintedCountUnit,
   isPrintedSpelling,
   isReversedRange,
+  isUncheckedPrintedReading,
   isWhiteCell,
   labRangeUnitChanged,
   localizeAlertText,
@@ -849,7 +850,7 @@ export async function getMarkerDetail(
   const selected = merged.markers
     .filter((row) => row.markerKey === markerKey)
     .toSorted((a, b) => preference(a) - preference(b))[0];
-  const history = new Map<string, { point: HistoryPoint; rank: number }>();
+  const history = new Map<string, { point: HistoryPoint; rank: number; unchecked: boolean }>();
   for (const row of await repo.listMarkerHistory(userId, profile.id, markerKey)) {
     if (row.value === null) continue;
     if (row.unit !== marker.unit && (!selected || !fitsSeries(entry, row, selected))) continue;
@@ -862,6 +863,7 @@ export async function getMarkerDetail(
     if (kept?.point.reportId === id && reportId !== id) continue;
     history.set(date, {
       rank,
+      unchecked: isUncheckedPrintedReading({ ...row, markerKey }),
       point: { reportId, collectedAt, createdAt, value, status: row.status ?? "unknown" },
     });
   }
@@ -884,7 +886,12 @@ export async function getMarkerDetail(
     calibratedSource: range
       ? (entry.sources.find((source) => source.id === range.source) ?? null)
       : null,
-    history: [...history.values()].map(({ point }) => point),
+    history: [...history.values()].map(({ point, unchecked }, index, points) => ({
+      ...point,
+      ...(point.reportId === id &&
+        index > 0 &&
+        (unchecked || points[index - 1]!.unchecked) && { comparisonUnchecked: true as const }),
+    })),
     knowledge: {
       whatItIs: text.whatItIs,
       whyItMatters: text.whyItMatters,
