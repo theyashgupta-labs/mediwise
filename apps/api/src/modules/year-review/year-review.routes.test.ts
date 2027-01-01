@@ -1475,6 +1475,51 @@ test("Year Review keeps visible text evidence when it adds a performed-day confl
   ]);
 });
 
+test("Year Review appends mixed evidence after existing numeric study readings", async () => {
+  const markerKey = "heart_rate";
+  seedEcgReview(
+    ecg("r1", 65, null),
+    ecg("r1", 155, null),
+    ecg("r3", 75, ecgDate),
+    ecg("r3", 72, performed),
+    ecg("r3", 150, performed),
+  );
+  const baseline = await getReview();
+  const [first, study] = baseline.body.conflicts?.[0]?.days ?? [];
+  expect(first?.readings.map(({ value }) => value)).toEqual([65, 155]);
+  expect(study?.readings.map(({ value }) => value)).toEqual([72, 150]);
+
+  store.rows.push({
+    ...ecg("r3", 75, ecgDate),
+    value: null,
+    unit: null,
+    valueText: "Fast",
+    status: "risk",
+  });
+  expect(await getReview()).toEqual({
+    ...baseline,
+    body: {
+      ...baseline.body,
+      conflicts: [
+        {
+          ...baseline.body.conflicts?.[0],
+          days: [
+            first,
+            {
+              ...study,
+              readings: [
+                ...study!.readings,
+                { reportId: "r3", value: 75, unit: "bpm", status: "optimal", labName: null },
+              ],
+              textReadings: [{ reportId: "r3", valueText: "Fast", status: "risk", labName: null }],
+            },
+          ],
+        },
+      ],
+    },
+  });
+});
+
 test("a conflicting write keeps the cached intro when an older paid intro is pending", async () => {
   const user = "conflict-cached-intro";
   store.account.owner = user;
@@ -1670,29 +1715,136 @@ test.each([false, true])(
   },
 );
 
-test("legacy Year Review omits an HBsAg conflict with only text results", async () => {
-  store.reports.splice(
-    0,
-    store.reports.length,
-    { id: "r1", collectedAt: "2025-01-10", score: 80, labName: "Lab A" },
-    { id: "r2", collectedAt: "2025-02-10", score: 86, labName: "Lab B" },
-  );
-  store.rows.splice(0);
-  marker("r1", "glucose_fasting", 90, "optimal", "mg/dL");
-  const markerKey = "hbsag";
-  const text = { reportId: "r2", markerKey, value: null, unit: null };
-  store.rows.push(
-    { ...text, valueText: "Negative", status: "optimal" },
-    { ...text, valueText: "Positive", status: "risk" },
-  );
+function textResult(
+  reportId: string,
+  valueText: string,
+  status: "optimal" | "risk",
+  labName = "Lab A",
+) {
+  return { reportId, valueText, status, labName };
+}
 
-  const { status, body } = await getReview();
-  expect(status).toBe(200);
-  expect(body).not.toHaveProperty("conflicts");
-  expect((await app.request(`/trends/${markerKey}?profileId=${profileId}`)).status).toBe(404);
+function hbsagText(...results: ReturnType<typeof textResult>[]) {
+  store.rows.push(
+    ...results.map((result) => ({ ...result, markerKey: "hbsag", value: null, unit: null })),
+  );
+}
+
+test.each([
+  { method: "GET", requestReview: getReview },
+  { method: "POST", requestReview: writeIntro },
+])(
+  "$method shows the only conflict even when its marker is absent from the other review lists",
+  async ({ requestReview }) => {
+    const date = "2025-03-29";
+    store.reports.push({ id: "r4", collectedAt: date, score: 86, labName: "Lab B" });
+    const textReadings = [
+      textResult("r3", "Negative", "optimal"),
+      textResult("r4", "Positive", "risk", "Lab B"),
+    ];
+    hbsagText(...textReadings);
+
+    const path = `/trends/hbsag?profileId=${profileId}`;
+    expect((await app.request(path)).status).toBe(404);
+    const detail = await app.request(`${path}&textConflicts=1`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      points: [],
+      textConflicts: [{ date, readings: [], textReadings }],
+    });
+
+    const { status, body } = await requestReview();
+    expect(status).toBe(200);
+    expect(store.create).not.toHaveBeenCalled();
+    expect(store.intros.has(profileId)).toBe(false);
+    expect([...body.moved, ...body.stillAtRisk, ...body.measuredOnce]).not.toContainEqual(
+      expect.objectContaining({ markerKey: "hbsag" }),
+    );
+    expect(body).toMatchObject({
+      intro: null,
+      conflicts: [
+        {
+          markerKey: "hbsag",
+          name: expect.any(String),
+          days: [{ date, readings: [], textReadings }],
+        },
+      ],
+    });
+  },
+);
+
+test("Year Review lists a mixed conflict even when the text is the selected result", async () => {
+  const text = textResult("r3", "Positive", "risk");
+  hbsagText(text);
+  marker("r3", "hbsag", 2, "optimal", "");
+
+  expect(await getReview()).toMatchObject({
+    status: 200,
+    body: {
+      conflicts: [
+        {
+          markerKey: "hbsag",
+          days: [
+            {
+              date: "2025-03-29",
+              readings: [{ reportId: "r3", value: 2, unit: "", status: "optimal", labName: null }],
+              textReadings: [text],
+            },
+          ],
+        },
+      ],
+    },
+  });
 });
 
-test("legacy Year Review keeps the numeric Vitamin D warning when detail returns 404", async () => {
+test("Year Review adds a text conflict day between unchanged numeric conflict days", async () => {
+  for (const reportId of ["r1", "r3"]) {
+    marker(reportId, "hbsag", 10, "risk", "");
+    marker(reportId, "hbsag", 2, "optimal", "");
+  }
+  const baseline = await getReview();
+  const days = baseline.body.conflicts?.[0]?.days;
+  expect(days?.map(({ date }) => date)).toEqual(["2024-03-09", "2025-03-29"]);
+
+  const textReadings = [
+    textResult("r2", "Negative", "optimal"),
+    textResult("r2", "Positive", "risk"),
+  ];
+  hbsagText(...textReadings);
+  expect(await getReview()).toEqual({
+    ...baseline,
+    body: {
+      ...baseline.body,
+      conflicts: [
+        {
+          ...baseline.body.conflicts?.[0],
+          days: [days?.[0], { date: "2024-09-01", readings: [], textReadings }, days?.[1]],
+        },
+      ],
+    },
+  });
+});
+
+test("equal text in two reports and earlier disagreements preserve the review and intro hash", async () => {
+  store.reports.push({ id: "r4", collectedAt: "2025-03-29", score: 86, labName: "Lab B" });
+  const baseline = await writeIntro();
+  const hash = await currentYearReviewIntroHash("alice", profileId);
+  expect(hash).toMatch(/^[a-f0-9]{64}$/);
+  expect(baseline.body.intro).toEqual(goodIntro.map(({ text }) => text));
+  expect(baseline.body).not.toHaveProperty("conflicts");
+  hbsagText(
+    textResult("r3", "Negative", "optimal"),
+    textResult("r4", "Negative", "optimal", "Lab B"),
+  );
+  expect(await getReview()).toEqual(baseline);
+  hbsagText(textResult("r0", "Negative", "optimal"), textResult("r0", "Positive", "risk"));
+  expect(await currentYearReviewIntroHash("alice", profileId)).toBe(hash);
+  expect(await getReview()).toEqual(baseline);
+  expect(await writeIntro()).toEqual(baseline);
+  expect(store.create).toHaveBeenCalledOnce();
+});
+
+test("Year Review keeps the numeric Vitamin D warning and adds same-day text evidence", async () => {
   store.rows.splice(0);
   const markerKey = "vitamin_d";
   const reportId = "r3";
@@ -1721,6 +1873,7 @@ test("legacy Year Review keeps the numeric Vitamin D warning when detail returns
             { reportId, value: 10, status: "risk", unit, labName: null },
             { reportId, value: 45, status: "optimal", unit, labName: null },
           ],
+          textReadings: [{ reportId, valueText: "Normal", status: "optimal", labName: null }],
         },
       ],
     },

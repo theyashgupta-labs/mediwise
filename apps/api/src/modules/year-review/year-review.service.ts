@@ -374,9 +374,8 @@ function reviewConflicts(
   { series, readings, studyDays }: Awaited<ReturnType<typeof loadSeries>>,
   from: string,
 ) {
-  let hasConflicts = false;
   const byMarker = new Map<string, string[]>();
-  if (!readings) return { conflicts: [], hasConflicts };
+  if (!readings) return [];
   const keys = new Set([...readings.keys(), ...(studyDays?.keys() ?? [])]);
   for (const key of keys) {
     if (!studyDays?.has(key) && (readings.get(key)?.length ?? 0) < 2) continue;
@@ -388,22 +387,26 @@ function reviewConflicts(
     dates.push(date);
     byMarker.set(markerKey, dates);
   }
-  const conflicts = series.flatMap((item) => {
+  return series.flatMap((item) => {
     const { markerKey, name } = item;
     const dates = byMarker.get(markerKey);
     if (!dates) return [];
-    const includeText =
+    const legacyIncludesText =
       hasTrendPoints(item) &&
       !dates.some((date) => watchConflict(readings, markerKey, date, false));
     const days = dates.sort().flatMap((date) => {
       const groups = studyDays?.get(`${markerKey}:${date}`)?.values();
-      const conflict = watchConflict(readings, markerKey, date, includeText, groups);
-      hasConflicts ||= !!(conflict || (!includeText && watchConflict(readings, markerKey, date)));
-      return conflict ? [conflict] : [];
+      const existing = watchConflict(readings, markerKey, date, legacyIncludesText, groups);
+      const withText = legacyIncludesText ? undefined : watchConflict(readings, markerKey, date);
+      if (!withText?.textReadings) return existing ? [existing] : [];
+      if (!existing) return [withText];
+
+      const seen = new Set(existing.readings.map((reading) => JSON.stringify(reading)));
+      const added = withText.readings.filter((reading) => !seen.has(JSON.stringify(reading)));
+      return [{ ...withText, readings: [...existing.readings, ...added] }];
     });
     return days.length ? [{ markerKey, name, days }] : [];
   });
-  return { conflicts, hasConflicts };
 }
 
 async function loadReview(userId: string, profileId: string) {
@@ -417,12 +420,12 @@ async function loadReview(userId: string, profileId: string) {
   const reportIds = reports
     .filter((report) => visitDate(report) >= review.from)
     .map(({ id }) => id);
-  const { conflicts, hasConflicts } = reviewConflicts(loaded, review.from);
+  const conflicts = reviewConflicts(loaded, review.from);
   return {
     review,
     currentRiskOnly,
     reportIds,
-    hasConflicts,
+    hasConflicts: conflicts.length > 0,
     presentation: { ...(conflicts.length > 0 && { conflicts }) },
   };
 }
