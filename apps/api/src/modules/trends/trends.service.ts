@@ -259,9 +259,12 @@ function toSeries(
   picked: Map<string, Map<string, StoredRow>>,
   pairs: Set<string>,
   readings?: Map<string, StoredRow[]>,
-  replaced?: ReplacedRows,
-  studyDays?: ReturnType<typeof studyReadingsByDay<StoredRow>>,
+  presentation?: {
+    replaced: ReplacedRows;
+    studyDays?: ReturnType<typeof studyReadingsByDay<StoredRow>>;
+  },
 ) {
+  const { replaced, studyDays } = presentation ?? {};
   const original = (row: StoredRow) => replaced?.get(row) ?? row;
   const typicalGap = typicalGapDays(ordered.map(visitDate));
   type Found = { report: StoredReport; row: StoredRow; value: number };
@@ -422,6 +425,11 @@ function toSeries(
     ...(mixedLabEvidence && { mixedLabEvidence: true as const }),
     latestStatus: last ? statusOf(last.row) : "unknown",
     change,
+    ...(presentation &&
+      last &&
+      previous &&
+      (isUncheckedPrintedReading(original(previous.row)) ||
+        isUncheckedPrintedReading(original(last.row))) && { comparisonUnchecked: true as const }),
     direction: direction(),
     ...(last?.evidence && { conflicting: true as const }),
     ...(previous?.evidence && { conflictDirection: null }),
@@ -453,11 +461,11 @@ export async function loadSeries(userId: string, profileId: string, includeConfl
     : undefined;
   const readings = dates && readingsByDay(dates, rows);
   const studyDays = dates && studyReadingsByDay(dates, rows);
-  const plotDays = includeConflicts === "studies" ? studyDays : undefined;
+  const presentation = includeConflicts === "studies" ? { replaced, studyDays } : undefined;
   const keys = new Set([...picked.values()].flatMap((report) => [...report.keys()]));
   const series = [...keys].sort(byCatalogOrder).flatMap((key) => {
     const entry = catalog.get(key)?.entry;
-    return entry ? [toSeries(entry, ordered, picked, linked, readings, replaced, plotDays)] : [];
+    return entry ? [toSeries(entry, ordered, picked, linked, readings, presentation)] : [];
   });
   return { reports: ordered, series, readings, studyDays, uncheckedReadings };
 }
@@ -704,8 +712,7 @@ export async function getTrend(
     pickStudyRows(rows, replaced),
     new Set(pairs),
     readings,
-    replaced,
-    studyReadingsByDay(dates, rows),
+    { replaced, studyDays: studyReadingsByDay(dates, rows) },
   );
   const history = textHistory(readings).get(markerKey);
   if (!hasTrendPoints(series) && !(includeTextConflicts && history?.conflicts.length))
@@ -733,7 +740,21 @@ export async function listEarlierValues(userId: string, reportId: string) {
       const value = found ? valueInUnit(entry, found, row.unit, row) : null;
       if (found && value !== null) {
         const { id, collectedAt, createdAt } = report;
-        return [{ markerKey, value, reportId: id, labName: found.labName, collectedAt, createdAt }];
+        return [
+          {
+            markerKey,
+            value,
+            reportId: id,
+            labName: found.labName,
+            collectedAt,
+            createdAt,
+            ...(typeof value === "number" &&
+              row.value !== null &&
+              (isUncheckedPrintedReading(found) || isUncheckedPrintedReading(row)) && {
+                comparisonUnchecked: true as const,
+              }),
+          },
+        ];
       }
     }
     return [];
@@ -834,6 +855,15 @@ export async function compareReports(
             ? computeChange(valueA, rowB.value)
             : null,
         verdictChange: verdict,
+        ...(originalA &&
+          originalB &&
+          originalA.value !== null &&
+          originalB.value !== null &&
+          (typeof valueA === "number" ||
+            sameScale(entry, originalA.unit, originalB.unit ?? originalA.unit)) &&
+          (isUncheckedPrintedReading(originalA) || isUncheckedPrintedReading(originalB)) && {
+            comparisonUnchecked: true as const,
+          }),
       },
     ];
   });

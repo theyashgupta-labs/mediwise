@@ -32,7 +32,7 @@ const store = vi.hoisted(() => {
     value: number | null;
     valueText?: string | null;
     unit: string | null;
-    status: "optimal" | "watch" | "risk" | null;
+    status: "optimal" | "watch" | "risk" | "unknown" | null;
     labRangeLow?: number | null;
     labRangeHigh?: number | null;
     calibratedLow?: number | null;
@@ -1168,6 +1168,7 @@ test("an unchecked gm% baseline keeps the warning without a numeric comparison",
   expect(body.groups).toMatchObject([
     { rows: [{ valueA: null, change: null, statusA: "unknown", verdictChange: "worsened" }] },
   ]);
+  expect(body.groups).toMatchObject([{ rows: [{ comparisonUnchecked: true }] }]);
   expect((await json(`/compare/earlier?reportId=${ids.second}`)).body).toEqual([]);
 });
 
@@ -1195,6 +1196,162 @@ test("a gm% trend keeps the change but cannot claim improvement from possible fl
   expect(previous.body).toMatchObject([{ markerKey: "hemoglobin", value: 21 }]);
   store.rows[0]!.value = 14;
   expect(await trend()).toMatchObject({ direction: "worsening" });
+});
+
+function expectComparisonFlag(row: object, unchecked: boolean) {
+  if (unchecked) expect.soft(row).toHaveProperty("comparisonUnchecked", true);
+  else expect.soft(row).not.toHaveProperty("comparisonUnchecked");
+}
+
+test.each([
+  ["equal gm%", "hemoglobin", "gm%", "gm%", 21, 8, null, "risk", null, true, true, 21],
+  ["canonical Hb", "hemoglobin", "g/dL", "g/dL", 21, 8, null, "risk", null, true, true, 21],
+  ["converted Hb", "hemoglobin", "g/L", "g/dL", 210, 8, null, "risk", null, false, true, 21],
+  ["ESR", "esr", "mm/hr", "mm/hr", 10, 35, null, "risk", null, true, true, 10],
+  ["latest unchecked", "hemoglobin", "g/dL", "g/dL", 14, 8, "optimal", null, null, true, true, 14],
+  ["both unchecked", "hemoglobin", "g/dL", "g/dL", 21, 8, null, null, null, true, true, 21],
+  ["one bound", "hemoglobin", "g/dL", "g/dL", 14, 8, null, "risk", 13, false, false, 14],
+  ["assessed Hb", "hemoglobin", "g/dL", "g/dL", 14, 8, "optimal", "risk", null, false, false, 14],
+  ["LDL", "ldl_cholesterol", "mg/dL", "mg/dL", 120, 160, null, "risk", null, false, false, 120],
+  ["derived", "tg_hdl_ratio", "ratio", "ratio", 1.5, 3, null, "risk", null, false, false, 1.5],
+] as const)(
+  "%s flags only the comparisons that use an unchecked endpoint",
+  async (
+    _,
+    markerKey,
+    unitA,
+    unitB,
+    valueA,
+    valueB,
+    statusA,
+    statusB,
+    low,
+    trendFlag,
+    compareFlag,
+    baseline,
+  ) => {
+    store.rows.length = 0;
+    store.rows.push(
+      {
+        markerKey,
+        reportId: ids.first,
+        value: valueA,
+        unit: unitA,
+        status: statusA,
+        calibratedLow: low,
+      },
+      {
+        markerKey,
+        reportId: ids.second,
+        value: valueB,
+        unit: unitB,
+        status: statusB,
+        calibratedLow: statusB && markerKey === "hemoglobin" ? 13 : null,
+        calibratedHigh: statusB ? (markerKey === "hemoglobin" ? 16.5 : 15) : null,
+      },
+    );
+    const [detail, list, compare, earlier] = await Promise.all([
+      json(`/trends/${markerKey}?profileId=${ids.profile}`),
+      json(`/trends?profileId=${ids.profile}`),
+      json(`/compare?a=${ids.first}&b=${ids.second}`),
+      json(`/compare/earlier?reportId=${ids.second}`),
+    ]);
+    expect([detail.status, list.status, compare.status, earlier.status]).toEqual([
+      200, 200, 200, 200,
+    ]);
+    expect(detail.body.change).toEqual(
+      unitA === unitB
+        ? {
+            absolute: valueB - baseline,
+            percent: Number((((valueB - baseline) / baseline) * 100).toFixed(1)),
+          }
+        : null,
+    );
+    expectComparisonFlag(detail.body, trendFlag);
+    if (unitA === unitB) expect(list.body.markers).toEqual([detail.body]);
+    else expect(list.body.markers).toEqual([]);
+    expect(compare.body.groups).toMatchObject([
+      { rows: [{ valueA: baseline, valueB, change: { absolute: valueB - baseline } }] },
+    ]);
+    const [group] = compare.body.groups as { rows: object[] }[];
+    expectComparisonFlag(group!.rows[0]!, compareFlag);
+    expect(earlier.body).toMatchObject([{ reportId: ids.first, value: baseline }]);
+    expectComparisonFlag((earlier.body as unknown as object[])[0]!, compareFlag);
+  },
+);
+
+test.each([false, true])(
+  "ESR ignores an unselected same-day upload after the baseline: %s",
+  async (laterUpload) => {
+    const date = "2025-01-10";
+    store.reports.push({
+      id: ids.third,
+      profileId: ids.profile,
+      collectedAt: date,
+      createdAt: new Date(laterUpload ? `${date}T12:00:00Z` : "2025-01-09T12:00:00Z"),
+    });
+    const esr = { markerKey: "esr", unit: "mm/hr", calibratedHigh: 15 };
+    store.rows.length = 0;
+    store.rows.push(
+      { ...esr, reportId: ids.first, value: 25, status: "risk" },
+      {
+        markerKey: "esr",
+        reportId: ids.third,
+        value: 10,
+        unit: laterUpload ? "mm/h" : "mm/hr",
+        status: null,
+      },
+      { ...esr, reportId: ids.second, value: 35, status: "risk" },
+    );
+    const detail = await json(`/trends/esr?profileId=${ids.profile}`);
+    expect(detail.body).toMatchObject({
+      points: [
+        { reportId: ids.first, value: 25 },
+        { reportId: ids.second, value: 35 },
+      ],
+      change: { absolute: 10, percent: 40 },
+    });
+    expectComparisonFlag(detail.body, false);
+  },
+);
+
+test("explicit Compare flags an unchecked same-day report selected as the baseline", async () => {
+  const date = store.reports[0]!.collectedAt;
+  store.reports[1]!.collectedAt = date;
+  store.reports[1]!.createdAt = new Date(`${date}T12:00:00Z`);
+  const hb = { markerKey: "hemoglobin", unit: "gm%" };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...hb, reportId: ids.first, value: 21, status: null },
+    { ...hb, reportId: ids.second, value: 8, status: "risk", calibratedLow: 13 },
+  );
+  const [compare, earlier] = await Promise.all([
+    json(`/compare?a=${ids.second}&b=${ids.first}`),
+    json(`/compare/earlier?reportId=${ids.second}`),
+  ]);
+  expect(compare.body.groups).toMatchObject([
+    { rows: [{ valueA: 21, valueB: 8, change: { absolute: -13, percent: -61.9 } }] },
+  ]);
+  const [group] = compare.body.groups as { rows: object[] }[];
+  expectComparisonFlag(group!.rows[0]!, true);
+  expect(earlier.body).toEqual([]);
+});
+
+test("attention flags the selected unknown baseline without changing the warning", async () => {
+  const hb = { markerKey: "hemoglobin", unit: "g/dL" };
+  store.rows.length = 0;
+  store.rows.push(
+    { ...hb, reportId: ids.first, value: 21, status: "unknown" },
+    { ...hb, reportId: ids.second, value: 8, status: "risk", calibratedLow: 13 },
+  );
+  const list = await json(`/trends?profileId=${ids.profile}`);
+  expect(list.body.attention).toMatchObject([
+    { group: "risk", direction: "worsening", previous: { reportId: ids.first, value: 21 } },
+  ]);
+  expectComparisonFlag((list.body.attention as object[])[0]!, true);
+  store.rows.push({ ...store.rows[0]!, calibratedHigh: 16.5 });
+  const assessed = await json(`/trends?profileId=${ids.profile}`);
+  expectComparisonFlag((assessed.body.attention as object[])[0]!, false);
 });
 
 test.each([
@@ -1231,11 +1388,13 @@ test.each([
     reading(ids.third, 5, latest, true),
   );
   const trend = async () => (await json(`/trends/esr?profileId=${ids.profile}`)).body;
-  expect(await trend()).toMatchObject({
+  const assessed = await trend();
+  expect(assessed).toMatchObject({
     direction: "stable",
     points: [{ value: 25 }, { value: 5 }],
     change: { absolute: -20 },
   });
+  expectComparisonFlag(assessed, false);
   store.rows[2] = reading(ids.third, 5, unit, true);
   expect(await trend()).toMatchObject({
     direction: "stable",

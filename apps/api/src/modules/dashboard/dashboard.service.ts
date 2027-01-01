@@ -186,7 +186,7 @@ export async function loadAttentionInput(userId: string, profileId: string, with
 }
 
 function nameAttention(visits: AttentionVisit[], alerts: AttentionAlert[], gaps?: AttentionGaps) {
-  return buildAttention(visits, alerts, gaps).map((item) =>
+  return buildAttention(visits, alerts, gaps, true).map((item) =>
     item.kind === "alert"
       ? { ...item, markerKey: null, name: item.title }
       : { ...item, name: catalogWithStudiesByKey.get(item.markerKey)?.name ?? item.markerKey },

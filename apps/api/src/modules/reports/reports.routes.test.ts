@@ -1301,6 +1301,74 @@ test("on a date with two reports, the marker page history keeps the point of the
   expect(await res.json()).toMatchObject({ history: [{ reportId: body.id, value: 2 }] });
 });
 
+test.each([
+  ["the prior point", null, "risk", true],
+  ["the open report", "optimal", null, true],
+  ["only a later point", "optimal", "risk", false],
+] as const)(
+  "marker history comparison evidence when uncertainty is on %s",
+  async (_, priorStatus, currentStatus, unchecked) => {
+    const { body } = await create([pdf]);
+    store.reports.find((report) => report.id === body.id)!.status = "done";
+    const hb = { markerKey: "hemoglobin", unit: "gm%" };
+    store.markerRows.push(stored({ ...hb, value: 8, status: currentStatus }));
+    const earlier = "6f9c1d2e-0b7a-4c55-8f3e-1a2b3c4d5e6f";
+    const later = "9e2b4189-92f9-47fd-bb93-9a559cec6efe";
+    const createdAt = new Date("2026-04-01T00:00:00Z");
+    store.historyRows.push(
+      {
+        ...hb,
+        reportId: earlier,
+        collectedAt: "2025-06-01",
+        createdAt,
+        value: 21,
+        status: priorStatus,
+      },
+      {
+        ...hb,
+        reportId: body.id,
+        collectedAt: "2026-03-01",
+        createdAt,
+        value: 8,
+        status: currentStatus,
+      },
+      { ...hb, reportId: later, collectedAt: "2026-04-01", createdAt, value: 18, status: null },
+    );
+
+    const res = await call("GET", `/reports/${body.id}/markers/hemoglobin`);
+    expect(res.status).toBe(200);
+    const { history } = (await res.json()) as { history: { comparisonUnchecked?: true }[] };
+    expect(history.map(({ comparisonUnchecked: _flag, ...point }) => point)).toEqual([
+      {
+        reportId: earlier,
+        collectedAt: "2025-06-01",
+        createdAt: createdAt.toISOString(),
+        value: 21,
+        status: priorStatus ?? "unknown",
+      },
+      {
+        reportId: body.id,
+        collectedAt: "2026-03-01",
+        createdAt: createdAt.toISOString(),
+        value: 8,
+        status: currentStatus ?? "unknown",
+      },
+      {
+        reportId: later,
+        collectedAt: "2026-04-01",
+        createdAt: createdAt.toISOString(),
+        value: 18,
+        status: "unknown",
+      },
+    ]);
+    expect(history.map(({ comparisonUnchecked }) => comparisonUnchecked)).toEqual([
+      undefined,
+      unchecked ? true : undefined,
+      undefined,
+    ]);
+  },
+);
+
 test("a marker that is not in the report, or a report of another user, returns 404", async () => {
   const { body } = await create([pdf]);
   const report = store.reports.find((r) => r.id === body.id);
