@@ -240,3 +240,87 @@ test.each(["en", "hi"] as const)(
     expect(once.getByText(common.status.risk)).toBeTruthy();
   },
 );
+
+test.each([
+  { locale: "en", mixed: false, label: "Numeric reading" },
+  { locale: "hi", mixed: false, label: "संख्यात्मक रीडिंग" },
+  { locale: "en", mixed: true, label: "Numeric reading" },
+  { locale: "hi", mixed: true, label: "संख्यात्मक रीडिंग" },
+] as const)(
+  "the $locale review shows text evidence with mixed=$mixed",
+  async ({ locale, mixed, label }) => {
+    const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
+    const from = "2025-01-10";
+    const to = "2025-03-10";
+    const marker = { markerKey: "hbsag", name: "HBsAg", unit: null, precision: 0 };
+    const day = {
+      date: to,
+      readings: mixed
+        ? [
+            {
+              reportId: "numeric",
+              value: 3,
+              unit: null,
+              status: "optimal" as const,
+              labName: "Lab A",
+            },
+          ]
+        : [],
+      textReadings: [
+        ...(!mixed
+          ? [
+              {
+                reportId: "negative",
+                valueText: "Negative",
+                status: "optimal" as const,
+                labName: "Lab A",
+              },
+            ]
+          : []),
+        { reportId: "positive", valueText: "Positive", status: "risk" as const, labName: "Lab B" },
+      ],
+    };
+    await renderInApp(
+      <RouterContextProvider router={router}>
+        <YearReviewView
+          review={{
+            from,
+            to,
+            reportCount: 3,
+            labCount: 2,
+            score: { from: null, to: null },
+            intro: null,
+            conflicts: [{ markerKey: marker.markerKey, name: marker.name, days: [day] }],
+            moved: [],
+            stillAtRisk: [],
+            measuredOnce: [{ ...marker, value: 2, date: from, status: "watch" }],
+          }}
+          profileId={selfProfile.id}
+          writingIntro={false}
+          introError={false}
+          onWriteIntro={vi.fn()}
+        />
+      </RouterContextProvider>,
+      { locale },
+    );
+
+    const t = messages[locale];
+    const conflict = within(
+      screen.getByText(t.trends.conflict, { selector: "li span" }).closest("li")!,
+    );
+    const result = conflict.getByRole("link", { name: /Positive/ });
+    expect(result.getAttribute("href")).toBe("/reports/positive");
+    expect(within(result).getByText(t.common.status.risk)).toBeTruthy();
+    expect(within(result).getByText("Lab B")).toBeTruthy();
+    expect(result.closest(".print\\:hidden")).toBeNull();
+    expect(conflict.getByText(formatReviewDate(to))).toBeTruthy();
+    expect(conflict.getByText(formatReviewDate(from))).toBeTruthy();
+    expect(conflict.getByText(label)).toBeTruthy();
+    expect(conflict.getByText("2")).toBeTruthy();
+    expect(conflict.getByText(t.common.status.watch)).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { name: t.yearReview.once.titleOn(formatReviewDate(from)) }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: t.yearReview.page.writeIntro })).toBeNull();
+  },
+);

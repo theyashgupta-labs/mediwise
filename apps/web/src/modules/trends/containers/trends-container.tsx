@@ -10,9 +10,10 @@ import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { Button } from "@/common/components/controls/button";
 import { useActiveProfile } from "@/modules/profiles";
-import { TrendControls } from "../components/trend-controls";
+import { activeFilterCount, TrendControls } from "../components/trend-controls";
 import { TrendList } from "../components/trend-list";
 import { WatchList } from "../components/watch-list";
+import { trendMarkers } from "../components/trend-conflict";
 import { matchesTrend, sortTrends } from "../config/trends";
 import { useMediaQuery } from "@/common/hooks/use-media-query";
 import { useTrends } from "../hooks/use-trends";
@@ -25,7 +26,7 @@ type ContentProps = {
   trends: ReturnType<typeof useTrends>;
 };
 
-function Content({ ready, trends }: ContentProps) {
+function Content({ ready, trends, all }: ContentProps & { all: ReturnType<typeof trendMarkers> }) {
   const wide = useMediaQuery("(width >= 48rem)");
   const search = route.useSearch();
   const listSearch = useDeferredValue(search);
@@ -34,10 +35,6 @@ function Content({ ready, trends }: ContentProps) {
   const setSearch = (patch: TrendSearch) =>
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
   const data = trends.data;
-  const all = useMemo(
-    () => (data?.conflictMarkers ? [...data.markers, ...data.conflictMarkers] : data?.markers),
-    [data],
-  );
   const markers = useDeferredValue(all ?? null, null);
   const visible = useMemo(
     () =>
@@ -83,7 +80,8 @@ function Content({ ready, trends }: ContentProps) {
   const { attention, unchecked, uncheckedCause, latestConflictKeys } = data;
   const hasConflict =
     latestConflictKeys?.length ||
-    data.markers.some(({ conflictDirection }) => conflictDirection === null);
+    data.textConflictMarkers?.length ||
+    all.some(({ conflictDirection }) => conflictDirection === null);
   const showWatch = unchecked || attention.length > 0 || !hasConflict;
   return (
     <div className="space-y-8 md:space-y-10">
@@ -109,6 +107,7 @@ function Content({ ready, trends }: ContentProps) {
           categories={[...data.categories, ...(data.conflictCategories ?? [])]}
           search={search}
           shown={visible?.length ?? 0}
+          active={activeFilterCount(search, !wide)}
           wide={wide}
           onSearchChange={setSearch}
         />
@@ -144,14 +143,12 @@ export function TrendsContainer() {
   const { profile, profileError } = useActiveProfile();
   const trends = useTrends(profile?.id);
   const data = trends.data;
-  const markerCount = (data?.markers.length ?? 0) + (data?.conflictMarkers?.length ?? 0);
+  const all = useMemo(() => trendMarkers(data), [data]);
   return (
     <>
       <PageHeader
         title={t.list.title}
-        description={
-          data && markerCount > 0 ? t.list.facts(markerCount, data.reportCount) : undefined
-        }
+        description={data && all?.length ? t.list.facts(all.length, data.reportCount) : undefined}
         actions={
           <Button asChild variant="outline">
             <Link to="/compare">
@@ -164,7 +161,7 @@ export function TrendsContainer() {
       {profileError ? (
         <ErrorState {...profileError} />
       ) : (
-        <Content ready={!!profile} trends={trends} />
+        <Content ready={!!profile} trends={trends} all={all} />
       )}
     </>
   );

@@ -7,7 +7,7 @@ import { trendsMessages } from "@/config/messages/trends";
 import { statusStyles } from "@/common/utils/status";
 import { cn } from "@/lib/utils";
 import { MarkerValue } from "@/modules/reports";
-import { displayDirection, formatChange, formatShortChange } from "../config/trends";
+import { displayDirection, formatChange } from "../config/trends";
 import type { TrendItem } from "../types";
 import { Sparkline } from "./sparkline";
 import { RecentTrendConflicts } from "./trend-conflict";
@@ -24,7 +24,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
   const latest = item.points.at(-1);
   const primary = latest?.conflict?.primary;
   const status = primary?.status ?? item.latestStatus;
-  const displayed = displayDirection(item);
+  const displayed = latest ? displayDirection(item) : null;
   const direction = displayed && trendsMessages(t).direction[displayed];
   const stable = displayed === "stable";
   const recent = item.points.slice(-2);
@@ -32,7 +32,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
   const showLab = labName && recent.some((point) => point.conflict);
   const showChange = displayed !== null && !recent.some((point) => point.conflict?.primary);
   const shortChange =
-    showChange && formatShortChange(item.change, item.precision, item.unit, stable);
+    showChange && formatChange(item.change, item.precision, item.unit, stable, true);
   return (
     <div>
       <Link
@@ -54,34 +54,38 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
           )}
         </span>
         <span className="hidden text-sm text-muted-foreground @2xl:block">{direction}</span>
-        <Sparkline
-          values={item.points.map((point) => point.conflict?.primary?.value ?? point.value)}
-          width={64}
-          height={24}
-        />
-        <span className="flex min-w-24 items-center justify-end gap-1.5 text-right">
-          <span
-            className={cn("size-2 shrink-0 rounded-full", statusStyles[status].mark)}
-            aria-hidden
-          />
-          <span className="sr-only">{t.common.status[status]}</span>
-          <span>
-            <MarkerValue
-              value={primary?.value ?? latest?.value ?? null}
-              valueText={null}
-              unit={primary?.unit ?? item.unit}
-              precision={item.precision}
-              className="text-sm whitespace-normal"
+        {latest && (
+          <>
+            <Sparkline
+              values={item.points.map((point) => point.conflict?.primary?.value ?? point.value)}
+              width={64}
+              height={24}
             />
-            {showLab && <span className="block text-xs text-muted-foreground">{labName}</span>}
-          </span>
-        </span>
-        <span className="hidden text-right font-mono text-sm text-muted-foreground @2xl:block">
-          {showChange && formatChange(item.change, item.precision, item.unit, stable)}
-        </span>
+            <span className="flex min-w-24 items-center justify-end gap-1.5 text-right">
+              <span
+                className={cn("size-2 shrink-0 rounded-full", statusStyles[status].mark)}
+                aria-hidden
+              />
+              <span className="sr-only">{t.common.status[status]}</span>
+              <span>
+                <MarkerValue
+                  value={primary?.value ?? latest?.value ?? null}
+                  valueText={null}
+                  unit={primary?.unit ?? item.unit}
+                  precision={item.precision}
+                  className="text-sm whitespace-normal"
+                />
+                {showLab && <span className="block text-xs text-muted-foreground">{labName}</span>}
+              </span>
+            </span>
+            <span className="hidden text-right font-mono text-sm text-muted-foreground @2xl:block">
+              {showChange && formatChange(item.change, item.precision, item.unit, stable)}
+            </span>
+          </>
+        )}
         <ChevronRight className="hidden size-4 text-muted-foreground @2xl:block" aria-hidden />
       </Link>
-      <RecentTrendConflicts points={item.points} />
+      <RecentTrendConflicts item={item} />
     </div>
   );
 });
@@ -103,7 +107,11 @@ export const TrendList = memo(function TrendList({ items }: TrendListProps) {
         <span className="text-right">{t.columns.latest}</span>
         <span className="text-right">{t.columns.lastChange}</span>
       </div>
-      <CappedList items={items} first={10} itemKey={(item) => item.markerKey}>
+      <CappedList
+        items={items}
+        first={10 + items.filter((item) => item.textConflicts?.length).length}
+        itemKey={(item) => item.markerKey}
+      >
         {(item) => <TrendRow item={item} />}
       </CappedList>
     </div>

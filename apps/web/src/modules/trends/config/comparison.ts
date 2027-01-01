@@ -1,6 +1,6 @@
 import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
-import type { Comparison } from "../types";
+import type { CompareRow, Comparison } from "../types";
 
 export function summaryLine(summary: Comparison["summary"]) {
   const t = trendsMessages(getT()).summary;
@@ -13,3 +13,11 @@ export function summaryLine(summary: Comparison["summary"]) {
   if (summary.gone > 0) parts.push(t.gone(summary.gone));
   return parts.join(", ");
 }
+
+export const verdictStyles: Record<CompareRow["verdictChange"], string> = {
+  improved: "text-optimal",
+  worsened: "text-risk",
+  same: "text-muted-foreground",
+  new: "text-foreground",
+  gone: "text-muted-foreground",
+};

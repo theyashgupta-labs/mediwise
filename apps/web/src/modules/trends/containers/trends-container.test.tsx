@@ -365,3 +365,280 @@ test("the Trends header uses the singular for one report", async () => {
 
   expect(await screen.findByText("1 marker, 1 report")).toBeTruthy();
 });
+
+test.each(["en", "hi"] as const)(
+  "Trends lists and filters text conflicts in %s",
+  async (locale) => {
+    const t = messages[locale].trends;
+    const name = "HBsAg";
+    const date = "2025-03-29";
+    const day = {
+      date,
+      readings: [],
+      textReadings: [
+        {
+          reportId: "negative",
+          valueText: "Negative",
+          status: "optimal" as const,
+          labName: "Lab A",
+        },
+        { reportId: "positive", valueText: "Positive", status: "risk" as const, labName: "Lab B" },
+      ],
+    };
+    familyNetwork({
+      "GET /trends": ({ path }) => {
+        expect(path).not.toContain("textConflicts");
+        return {
+          reportCount: 2,
+          categories: [],
+          markers: [],
+          textConflictMarkers: [
+            {
+              ...marker(1),
+              markerKey: "hbsag",
+              name,
+              unit: null,
+              points: [],
+              latestStatus: "unknown",
+              change: null,
+              direction: "stable",
+              conflicting: true,
+              suggestion: null,
+              textConflicts: [day],
+            },
+          ],
+          conflictCategories: [{ key: "lipids", label: "Test category" }],
+          latestConflictKeys: ["hbsag"],
+          attention: [],
+        };
+      },
+    });
+
+    await renderApp("/trends?category=lipids&status=risk", { locale });
+    expect(await screen.findByText(t.list.facts(1, 2))).toBeTruthy();
+    const row = await screen.findByTestId("trend-row");
+    expect(row.getAttribute("href")).toBe("/trends/hbsag");
+    expect(row.textContent).toBe(name);
+    expect(row.querySelector("svg polyline")).toBeNull();
+    expect(screen.queryByText(t.watch.none)).toBeNull();
+    for (const reading of day.textReadings) {
+      const link = screen.getByRole("link", { name: new RegExp(reading.valueText) });
+      expect(link.getAttribute("href")).toBe(`/reports/${reading.reportId}`);
+      expect(within(link).getByText(reading.labName)).toBeTruthy();
+      expect(within(link).getByText(messages[locale].common.status[reading.status])).toBeTruthy();
+    }
+  },
+);
+
+test.each(["en", "hi"] as const)(
+  "Trends watch shows mixed conflict evidence in %s",
+  async (locale) => {
+    const item = watch(1);
+    familyNetwork({
+      "GET /trends": () => ({
+        reportCount: 2,
+        categories: [{ key: "lipids", label: "Test category" }],
+        markers: [marker(1)],
+        attention: [item],
+        attentionConflicts: [
+          {
+            markerKey: item.markerKey,
+            current: {
+              date: item.date,
+              readings: [
+                {
+                  reportId: "numeric",
+                  value: 120,
+                  unit: "mg/dL",
+                  status: "risk",
+                  labName: "Lab A",
+                },
+              ],
+              textReadings: [
+                { reportId: "text", valueText: "Negative", status: "optimal", labName: "Lab B" },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    await renderApp("/trends", { locale });
+    const t = messages[locale];
+    const watchRegion = within(
+      await screen.findByRole("region", { name: new RegExp(t.trends.watch.title) }),
+    );
+    const negative = watchRegion.getByRole("link", { name: /Negative/ });
+    expect(negative.getAttribute("href")).toBe("/reports/text");
+    expect(within(negative).getByText(t.common.status.optimal)).toBeTruthy();
+    expect(watchRegion.getByRole("link", { name: /120.*Lab A/ }).getAttribute("href")).toBe(
+      "/reports/numeric",
+    );
+    expect(
+      within(watchRegion.getByTestId("watch-row")).getByText(t.common.status.risk),
+    ).toBeTruthy();
+  },
+);
+
+test.each(["none", "optimal", "unknown"] as const)(
+  "a text disagreement without a comparison has no direction, numeric point %s",
+  async (numeric) => {
+    familyNetwork({
+      "GET /trends": () => ({
+        reportCount: 3,
+        categories: [],
+        markers: [],
+        attention: [],
+        textConflictMarkers: [
+          {
+            ...marker(1),
+            name: "HBsAg",
+            markerKey: "hbsag",
+            unit: null,
+            latestStatus: numeric === "none" ? "unknown" : numeric,
+            change: null,
+            direction: "stable",
+            suggestion: null,
+            points:
+              numeric !== "none"
+                ? [
+                    {
+                      reportId: "later",
+                      collectedAt: "2026-02-10",
+                      createdAt: "2026-02-10T12:00:00Z",
+                      value: 2,
+                      status: numeric,
+                      labName: null,
+                      labRange: null,
+                      calibratedRange: null,
+                      labChange: false,
+                      sameDay: [],
+                      linked: false,
+                      episode: null,
+                    },
+                  ]
+                : [],
+            textConflicts: [
+              {
+                date: "2026-01-10",
+                readings: [],
+                textReadings: [
+                  { reportId: "a", valueText: "Negative", status: "optimal", labName: null },
+                  { reportId: "b", valueText: "Positive", status: "risk", labName: null },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const { navigate } = await renderApp("/trends");
+    const row = await screen.findByTestId("trend-row");
+    expect.soft(row.textContent).not.toContain(text.direction.stable);
+    expect.soft(row.textContent).not.toContain(messages.en.markers.noChange);
+    expect.soft(screen.queryByText(text.watch.none)).toBeNull();
+
+    await navigate("/trends?direction=stable");
+    expect(await screen.findByText(text.list.noMatchTitle)).toBeTruthy();
+  },
+);
+
+test("a one-day numeric disagreement stays visible above ten unchanged markers", async () => {
+  const date = "2026-01-10";
+  const optimal = {
+    reportId: "glucose-optimal",
+    value: 90,
+    unit: "mg/dL",
+    status: "optimal",
+    labName: null,
+  };
+  familyNetwork({
+    "GET /trends": () => ({
+      ...list,
+      reportCount: 3,
+      markers: markers
+        .slice(0, 10)
+        .map((item) => ({ ...item, change: { absolute: 0, percent: 0 } })),
+      conflictMarkers: [
+        {
+          ...marker(1),
+          markerKey: "glucose_fasting",
+          name: "Fasting glucose",
+          change: null,
+          direction: "stable",
+          conflicting: true,
+          points: [
+            {
+              ...optimal,
+              reportId: "glucose-risk",
+              value: 190,
+              status: "risk",
+              collectedAt: date,
+              createdAt: date,
+              labChange: false,
+              labRange: null,
+              calibratedRange: null,
+              sameDay: [],
+              linked: false,
+              episode: null,
+              conflict: { unit: "mg/dL", readings: [optimal] },
+            },
+          ],
+        },
+      ],
+      latestConflictKeys: ["glucose_fasting"],
+    }),
+  });
+  await renderApp("/trends");
+
+  const rows = await screen.findAllByTestId("trend-row");
+  expect(rows).toHaveLength(10);
+  expect(rows[0]?.getAttribute("href")).toBe("/trends/glucose_fasting");
+  expect(screen.getByRole("link", { name: /90.*Optimal/ })).toBeTruthy();
+});
+
+test("a text-only disagreement leaves all ten numeric rows visible", async () => {
+  const numeric = markers
+    .slice(0, 10)
+    .map((item) => ({ ...item, change: { absolute: 0, percent: 0 } }));
+  familyNetwork({
+    "GET /trends": () => ({
+      ...list,
+      reportCount: 3,
+      markers: numeric,
+      latestConflictKeys: ["hbsag"],
+      textConflictMarkers: [
+        {
+          ...marker(1),
+          markerKey: "hbsag",
+          name: "HBsAg",
+          unit: null,
+          points: [],
+          latestStatus: "unknown",
+          change: null,
+          direction: "stable",
+          suggestion: null,
+          conflicting: true,
+          textConflicts: [
+            {
+              date: "2026-01-10",
+              readings: [],
+              textReadings: [
+                { reportId: "negative", valueText: "Negative", status: "optimal", labName: null },
+                { reportId: "positive", valueText: "Positive", status: "risk", labName: null },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  await renderApp("/trends");
+
+  const rows = await screen.findAllByTestId("trend-row");
+  expect(rows).toHaveLength(11);
+  expect(rows.slice(1).map((row) => row.getAttribute("href"))).toEqual(
+    numeric.map(({ markerKey }) => `/trends/${markerKey}`),
+  );
+  expect(screen.queryByRole("button", { name: common.showAll(11) })).toBeNull();
+});

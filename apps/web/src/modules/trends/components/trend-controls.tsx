@@ -14,13 +14,18 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { trendDirections, trendStatuses } from "../config/search";
-import { activeFilterCount } from "../config/trends";
 import type { TrendSearch, TrendSort, Trends } from "../types";
+
+/** Counts the active Trends filters, without the category when the category row is on screen. */
+export function activeFilterCount(search: TrendSearch, withCategory: boolean) {
+  return [withCategory && search.category, search.direction, search.status].filter(Boolean).length;
+}
 
 type TrendControlsProps = {
   categories: Trends["categories"];
   search: TrendSearch;
   shown: number;
+  active: number;
   wide: boolean;
   onSearchChange: (patch: TrendSearch) => void;
 };
@@ -92,6 +97,7 @@ export function TrendControls({
   categories,
   search,
   shown,
+  active,
   wide,
   onSearchChange,
 }: TrendControlsProps) {
@@ -99,7 +105,6 @@ export function TrendControls({
   const trendsText = trendsMessages(t);
   const text = trendsText.controls;
   const sort = search.sort ?? "change";
-  const active = activeFilterCount(search, !wide);
   const chip = "border border-border aria-pressed:border-transparent max-md:h-11";
   const sheet = (
     <Sheet>
