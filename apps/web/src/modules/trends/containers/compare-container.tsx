@@ -1,6 +1,7 @@
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { GitCompareArrows, Upload } from "lucide-react";
 import { useState } from "react";
+import { ComparisonCaveat } from "@/common/components/comparison-caveat";
 import { EmptyState } from "@/common/components/empty-state";
 import { ErrorState } from "@/common/components/error-state";
 import { LoadingState } from "@/common/components/loading-state";
@@ -76,6 +77,9 @@ function Content() {
         }))
         .filter((group) => group.rows.length > 0)
     : data.groups;
+  const emptyUnchecked =
+    groups.length === 0 &&
+    data.groups.some((group) => group.rows.some((row) => row.comparisonUnchecked === true));
   return (
     <div className="space-y-6">
       <ComparePicker
@@ -90,7 +94,7 @@ function Content() {
         <>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="font-medium" data-testid="compare-summary">
-              {summaryLine(data.summary)}
+              {summaryLine(data.summary, data.groups)}
             </p>
             <Button
               size="sm"
@@ -103,8 +107,10 @@ function Content() {
             </Button>
           </div>
           {data.unchecked && <p>{uncheckedMessage(trendsText.watch, data.uncheckedCause)}</p>}
-          {groups.length === 0 && !data.unchecked && (
-            <p className="text-muted-foreground">{trendsText.compare.noChange}</p>
+          {groups.length === 0 && (!data.unchecked || emptyUnchecked) && (
+            <p className="text-muted-foreground">
+              {emptyUnchecked ? <ComparisonCaveat /> : trendsText.compare.noChange}
+            </p>
           )}
           {groups.length > 0 && (
             <CompareGroups

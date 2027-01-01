@@ -57,6 +57,26 @@ function network() {
 
 afterEach(resetApp);
 
+test("an unchecked stable comparison remains in All and its status filter, with no Stable classification", async () => {
+  familyNetwork({
+    "GET /trends": () => ({
+      reportCount: 2,
+      categories: [],
+      attention: [],
+      markers: [{ ...marker(2), comparisonUnchecked: true }, marker(3)],
+    }),
+  });
+  const { navigate } = await renderApp("/trends");
+  expect(await screen.findByRole("link", { name: /Marker 02/ })).toBeTruthy();
+
+  await navigate("/trends?status=optimal");
+  expect(await screen.findByRole("link", { name: /Marker 02/ })).toBeTruthy();
+
+  await navigate("/trends?direction=stable");
+  expect(await screen.findByRole("link", { name: /Marker 03/ })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("link", { name: /Marker 02/ })).toBeNull());
+});
+
 test("the trends list shows 10 rows without suggestions, and Show all reveals the rest in the same order", async () => {
   network();
   await renderApp("/trends");

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { queryClient } from "@/config/query-client";
 import { messages } from "@/test/messages";
 import { familyNetwork, problem, renderApp, resetApp, selfProfile } from "@/test/render-app";
@@ -109,6 +109,161 @@ function kidneyComparison() {
     groups: [{ key: "kidney", label: "Kidney", rows }],
   };
 }
+
+const comparisonCaveat =
+  "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+
+describe.each([
+  {
+    locale: "en",
+    unchecked: "We could not check 1 change",
+    uncheckedTwo: "We could not check 2 changes",
+  },
+  {
+    locale: "hi",
+    unchecked: "1 में बदलाव की जाँच नहीं हो सकी",
+    uncheckedTwo: "2 में बदलाव की जाँच नहीं हो सकी",
+  },
+] as const)("Compare in $locale", ({ locale, unchecked, uncheckedTwo }) => {
+  test.each(["flagged same", "unflagged same", "flagged worsened", "mixed"] as const)(
+    "shows the correct verdict and summary for %s",
+    async (kind) => {
+      const data = kidneyComparison();
+      const flaggedSame = {
+        ...row("Haemoglobin", "unknown", "optimal", "same"),
+        comparisonUnchecked: true,
+      };
+      const flaggedWorsened = {
+        ...row("Creatinine", "unknown", "risk", "worsened"),
+        comparisonUnchecked: true,
+      };
+      const checkedSame = row("Albumin", "optimal", "optimal", "same");
+      const groups = [
+        {
+          key: "kidney",
+          label: "Kidney",
+          rows: {
+            "flagged same": [flaggedSame],
+            "unflagged same": [checkedSame],
+            "flagged worsened": [flaggedWorsened],
+            mixed: [flaggedWorsened, flaggedSame, checkedSame],
+          }[kind],
+        },
+        ...(kind === "mixed"
+          ? [
+              {
+                key: "blood_count",
+                label: "Blood count",
+                rows: [{ ...flaggedSame, markerKey: "esr", name: "ESR" }],
+              },
+            ]
+          : []),
+      ];
+      const worsened = kind === "flagged worsened" || kind === "mixed" ? 1 : 0;
+      const same = kind === "mixed" ? 3 : 1 - worsened;
+      familyNetwork({
+        "GET /compare": () => ({ ...data, groups, summary: { ...data.summary, same, worsened } }),
+      });
+      await renderApp("/compare", { locale });
+
+      const t = messages[locale].trends;
+      const parts = [
+        t.summary.improved(0),
+        t.summary.worsened(worsened),
+        t.summary.same(kind === "flagged same" ? 0 : kind === "mixed" ? 1 : same),
+        t.summary.new(0),
+      ];
+      if (kind === "flagged same") parts.push(unchecked);
+      if (kind === "mixed") parts.push(uncheckedTwo);
+      const summary = await screen.findByTestId("compare-summary");
+      expect.soft(summary.textContent).toBe(parts.join(", "));
+      expect(screen.queryByRole("link", { name: flaggedSame.name })).toBeNull();
+      expect(screen.queryByRole("link", { name: checkedSame.name })).toBeNull();
+      expect(screen.queryByRole("link", { name: "ESR" })).toBeNull();
+      if (worsened) {
+        const link = screen.getByRole("link", { name: flaggedWorsened.name });
+        const verdicts = within(link.closest("tr")!).getAllByText(t.verdict.worsened);
+        expect(verdicts).toHaveLength(2);
+        expect(verdicts.every((verdict) => verdict.classList.contains("text-risk"))).toBe(true);
+      }
+
+      await userEvent.click(screen.getByTestId("compare-show"));
+      expect.soft(summary.textContent).toBe(parts.join(", "));
+      if (kind === "flagged same" || kind === "mixed") {
+        const link = screen.getByRole("link", { name: flaggedSame.name });
+        expect(within(link.closest("tr")!).queryByText(t.verdict.same)).toBeNull();
+      }
+      if (kind === "unflagged same" || kind === "mixed") {
+        const link = screen.getByRole("link", { name: checkedSame.name });
+        expect(within(link.closest("tr")!).getAllByText(t.verdict.same)).toHaveLength(2);
+      }
+    },
+  );
+});
+
+test.each(["checked", "unchecked", "fallback"])(
+  "a %s comparison preserves the readings, verdict and summary across layouts",
+  async (kind) => {
+    const data = kidneyComparison();
+    const compared = {
+      ...row("Creatinine", "unknown", "risk", "worsened"),
+      ...(kind !== "checked" && { comparisonUnchecked: true }),
+      ...(kind === "fallback" && { valueA: null, change: null }),
+    };
+    familyNetwork({
+      "GET /compare": () => ({
+        ...data,
+        groups: [{ key: "kidney", label: "Kidney", rows: [compared] }],
+      }),
+    });
+    await renderApp("/compare");
+
+    const link = await screen.findByRole("link", { name: "Creatinine" });
+    const rendered = within(link.closest("tr")!);
+    expect(rendered.getAllByText("Worsened")).toHaveLength(2);
+    expect(rendered.getByText("Unknown")).toBeTruthy();
+    expect(rendered.getByText("Risk")).toBeTruthy();
+    expect(rendered.getByText(kind === "fallback" ? "No value" : "100")).toBeTruthy();
+    expect(rendered.getByText("120")).toBeTruthy();
+    expect(screen.getByTestId("compare-summary").textContent).toContain("1 worsened");
+    expect(screen.getByTestId("compare-show").textContent).toBe(messages.en.common.showAll(1));
+    if (kind === "checked") {
+      expect(screen.getByText(/\+20 mg\/dL \(\+20%\)/)).toBeTruthy();
+      expect(screen.queryByText(comparisonCaveat)).toBeNull();
+    } else {
+      expect(await screen.findByText(comparisonCaveat)).toBeTruthy();
+      expect(screen.queryByText(/\+20 mg\/dL \(\+20%\)/)).toBeNull();
+    }
+  },
+);
+
+test.each([true, false])(
+  "the empty changed-only view uses the unchecked comparison caveat when flagged: %s",
+  async (flagged) => {
+    const data = kidneyComparison();
+    const compared = {
+      ...row("Creatinine", "unknown", "optimal", "same"),
+      ...(flagged && { comparisonUnchecked: true }),
+    };
+    familyNetwork({
+      "GET /compare": () => ({
+        ...data,
+        summary: { ...data.summary, worsened: 0, same: 1 },
+        groups: [{ key: "kidney", label: "Kidney", rows: [compared] }],
+      }),
+    });
+    await renderApp("/compare");
+
+    const noChange = messages.en.trends.compare.noChange;
+    expect(await screen.findByText(flagged ? comparisonCaveat : noChange)).toBeTruthy();
+    expect(screen.queryByText(flagged ? noChange : comparisonCaveat)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Creatinine" })).toBeNull();
+
+    await userEvent.click(screen.getByTestId("compare-show"));
+    expect(await screen.findByRole("link", { name: "Creatinine" })).toBeTruthy();
+    if (flagged) expect(await screen.findByText(comparisonCaveat)).toBeTruthy();
+  },
+);
 
 test("a missing trend keeps old comparison rows hidden when the next comparison fails", async () => {
   let failed = false;

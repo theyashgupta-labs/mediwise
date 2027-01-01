@@ -67,6 +67,41 @@ const network = (marker: () => object | Response) => familyNetwork({ [`GET ${pat
 
 afterEach(resetApp);
 
+test.each([true, false])(
+  "the trajectory retains every point and caveats the open report comparison when flagged: %s",
+  async (flagged) => {
+    network(() => ({
+      ...markerPage,
+      history: [
+        { reportId: "earlier", collectedAt: "2026-02-03", value: 2.1, status: "unknown" },
+        {
+          reportId,
+          collectedAt: "2026-08-04",
+          value: 3.7,
+          status: "risk",
+          ...(flagged && { comparisonUnchecked: true }),
+        },
+        { reportId: "later", collectedAt: "2026-09-04", value: 3.4, status: "watch" },
+      ],
+    }));
+    await renderApp(path);
+
+    const chart = await screen.findByRole("img", {
+      name: /: 2\.1 µIU\/mL .*: 3\.7 µIU\/mL .*: 3\.4 µIU\/mL/,
+    });
+    expect(chart.getAttribute("aria-label")).toContain("(Risk) (Thyroid panel)");
+    const caveat =
+      "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.";
+    if (flagged) {
+      expect(await screen.findByText(caveat)).toBeTruthy();
+      expect(screen.queryByText(/\+1\.6\d* µIU\/mL/)).toBeNull();
+    } else {
+      expect(screen.getAllByText(/\+1\.6\d* µIU\/mL/)).toHaveLength(2);
+      expect(screen.queryByText(caveat)).toBeNull();
+    }
+  },
+);
+
 test("a withheld marker explains the lab flag without claiming that no range applies", async () => {
   network(() => ({ ...markerPage, marker: { ...markerPage.marker, value: 2, withheld: true } }));
   await renderApp(path);

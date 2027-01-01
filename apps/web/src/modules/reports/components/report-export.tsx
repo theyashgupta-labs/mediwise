@@ -2,6 +2,7 @@ import { ChevronDown, FileDown } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { Logo } from "@/common/components/brand/logo";
 import { focusRevealedRow, revealedRow } from "@/common/components/capped-list";
+import { ComparisonCaveat } from "@/common/components/comparison-caveat";
 import { ErrorState } from "@/common/components/error-state";
 import { Disclaimer } from "@/common/components/disclaimer";
 import { uncheckedMessage, useT } from "@/common/hooks/use-locale";
@@ -64,8 +65,9 @@ type PreviousCellProps = { row: MarkerRow; earlier: EarlierValue | undefined; da
 
 function PreviousCell({ row, earlier, dated }: PreviousCellProps) {
   const value = earlier?.value;
+  const unchecked = earlier?.comparisonUnchecked === true;
   const mark =
-    typeof value === "number" && row.value !== null
+    !unchecked && typeof value === "number" && row.value !== null
       ? changeMark(value, row.value, row.precision)
       : undefined;
   return (
@@ -88,6 +90,7 @@ function PreviousCell({ row, earlier, dated }: PreviousCellProps) {
           {formatReportDate(earlier.collectedAt, earlier.createdAt)}
         </span>
       )}
+      {unchecked && <ComparisonCaveat className="block text-muted-foreground" />}
     </td>
   );
 }

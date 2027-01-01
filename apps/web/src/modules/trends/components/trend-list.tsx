@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { memo } from "react";
 import { CappedList } from "@/common/components/capped-list";
+import { ComparisonCaveat } from "@/common/components/comparison-caveat";
 import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { statusStyles } from "@/common/utils/status";
@@ -24,13 +25,14 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
   const latest = item.points.at(-1);
   const primary = latest?.conflict?.primary;
   const status = primary?.status ?? item.latestStatus;
+  const unchecked = item.comparisonUnchecked === true;
   const displayed = latest ? displayDirection(item) : null;
   const direction = displayed && trendsMessages(t).direction[displayed];
   const stable = displayed === "stable";
   const recent = item.points.slice(-2);
   const labName = primary ? primary.labName : latest?.labName;
   const showLab = labName && recent.some((point) => point.conflict);
-  const showChange = displayed !== null && !recent.some((point) => point.conflict?.primary);
+  const showChange = displayed && !unchecked && !recent.some((point) => point.conflict?.primary);
   const shortChange =
     showChange && formatChange(item.change, item.precision, item.unit, stable, true);
   return (
@@ -84,6 +86,7 @@ const TrendRow = memo(function TrendRow({ item }: { item: TrendItem }) {
           </>
         )}
         <ChevronRight className="hidden size-4 text-muted-foreground @2xl:block" aria-hidden />
+        {unchecked && <ComparisonCaveat className="col-span-full text-sm text-muted-foreground" />}
       </Link>
       <RecentTrendConflicts item={item} />
     </div>

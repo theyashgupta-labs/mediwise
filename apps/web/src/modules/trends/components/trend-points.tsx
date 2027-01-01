@@ -4,7 +4,8 @@ import { useT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { cn } from "@/lib/utils";
 import { formatReportDate, MarkerValue, markerLink, studiesLink } from "@/modules/reports";
-import type { TrendDetail } from "../types";
+import { readingKey } from "../config/trends";
+import type { TrendDetail, TrendItem } from "../types";
 import { pointDay, TrendConflict } from "./trend-conflict";
 
 type TrendPoint = TrendDetail["points"][number];
@@ -24,6 +25,20 @@ type TrendPointsProps = {
 };
 
 const cell = "px-3 py-3 sm:p-4";
+
+export function displayedValueCount({ points, unit, textConflicts }: TrendItem) {
+  if (!textConflicts?.length) return points.length;
+  const numeric = points.flatMap((point) => [
+    readingKey(point.conflict?.primary ?? { ...point, unit }),
+    ...point.sameDay.map((reading) => readingKey({ ...reading, unit })),
+    ...(point.conflict?.readings ?? []).map(readingKey),
+  ]);
+  const disputed = textConflicts.flatMap(({ readings, textReadings }) => [
+    ...readings.map(readingKey),
+    ...(textReadings ?? []),
+  ]);
+  return new Set([...numeric, ...disputed]).size;
+}
 
 export function TrendPoints({
   markerKey,

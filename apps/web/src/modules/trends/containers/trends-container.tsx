@@ -13,8 +13,7 @@ import { useActiveProfile } from "@/modules/profiles";
 import { activeFilterCount, TrendControls } from "../components/trend-controls";
 import { TrendList } from "../components/trend-list";
 import { WatchList } from "../components/watch-list";
-import { trendMarkers } from "../components/trend-conflict";
-import { matchesTrend, sortTrends } from "../config/trends";
+import { matchesTrend, sortTrends, trendMarkers } from "../config/trends";
 import { useMediaQuery } from "@/common/hooks/use-media-query";
 import { useTrends } from "../hooks/use-trends";
 import type { TrendSearch } from "../types";
@@ -35,7 +34,7 @@ function Content({ ready, trends, all }: ContentProps & { all: ReturnType<typeof
   const setSearch = (patch: TrendSearch) =>
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
   const data = trends.data;
-  const markers = useDeferredValue(all ?? null, null);
+  const markers = useDeferredValue(all?.items ?? null, null);
   const visible = useMemo(
     () =>
       markers &&
@@ -50,7 +49,7 @@ function Content({ ready, trends, all }: ContentProps & { all: ReturnType<typeof
   if (!data || !all) {
     return <ErrorState message={t.list.loadError} onRetry={() => trends.refetch()} />;
   }
-  if (data.reportCount < 2 && all.length === 0) {
+  if (data.reportCount < 2 && all.items.length === 0) {
     return (
       <EmptyState
         icon={TrendingUp}
@@ -67,7 +66,7 @@ function Content({ ready, trends, all }: ContentProps & { all: ReturnType<typeof
       />
     );
   }
-  if (all.length === 0) {
+  if (all.items.length === 0) {
     return (
       <EmptyState
         icon={TrendingUp}
@@ -77,12 +76,8 @@ function Content({ ready, trends, all }: ContentProps & { all: ReturnType<typeof
     );
   }
 
-  const { attention, unchecked, uncheckedCause, latestConflictKeys } = data;
-  const hasConflict =
-    latestConflictKeys?.length ||
-    data.textConflictMarkers?.length ||
-    all.some(({ conflictDirection }) => conflictDirection === null);
-  const showWatch = unchecked || attention.length > 0 || !hasConflict;
+  const { attention, unchecked, uncheckedCause } = data;
+  const showWatch = unchecked || attention.length > 0 || !all.hasUncertainty;
   return (
     <div className="space-y-8 md:space-y-10">
       {showWatch && (
@@ -148,7 +143,9 @@ export function TrendsContainer() {
     <>
       <PageHeader
         title={t.list.title}
-        description={data && all?.length ? t.list.facts(all.length, data.reportCount) : undefined}
+        description={
+          data && all?.items.length ? t.list.facts(all.items.length, data.reportCount) : undefined
+        }
         actions={
           <Button asChild variant="outline">
             <Link to="/compare">

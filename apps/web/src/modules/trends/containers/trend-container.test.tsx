@@ -454,6 +454,71 @@ test("the header shows No change without an arrow at marker precision", async ()
   expect.soft(header?.querySelector("svg")).toBeNull();
 });
 
+test.each(["worsening", "stable", "improving"] as const)(
+  "an unchecked %s trend keeps its readings and suggestion and shows the caveat",
+  async (direction) => {
+    const suggestion = "Ask your doctor to repeat this test.";
+    network(
+      () => ({
+        ...trend,
+        comparisonUnchecked: true,
+        change:
+          direction === "stable" ? { absolute: 0, percent: 0 } : { absolute: 1.6, percent: 76.2 },
+        direction,
+        suggestion,
+        points: [point("r1", "2026-02-03", 2.1), point("r2", "2026-08-04", 3.7)],
+      }),
+      missing,
+    );
+    await renderApp("/trends/tsh");
+
+    expect(
+      await screen.findByText(
+        "MediWise could not check one of these results against a range, so this change may not be real. Ask your doctor to check both results.",
+      ),
+    ).toBeTruthy();
+    const mark = screen.queryByText(messages.en.trends.direction.worsening);
+    if (direction === "worsening") expect(mark?.classList.contains("text-risk")).toBe(true);
+    else expect(mark).toBeNull();
+    expect(screen.queryByText(/76\.2%|No change|^Improving$/)).toBeNull();
+    expect(screen.getByTestId("trend-detail-suggestion").textContent).toContain(suggestion);
+    expect(screen.getByRole("img", { name: /: 2\.1 µIU\/mL .*: 3\.7 µIU\/mL/ })).toBeTruthy();
+  },
+);
+
+test.each([
+  {
+    locale: "en",
+    claim: "Thyroid stimulating hormone moves toward your optimal range.",
+    advice: "Retest it in 8 to 12 weeks. Ask your doctor before you act on this.",
+  },
+  {
+    locale: "hi",
+    claim: "Thyroid stimulating hormone आपकी सबसे अच्छी रेंज की ओर बढ़ रहा है।",
+    advice: "8 से 12 हफ़्ते में इसका दोबारा टेस्ट करें। इस पर कुछ भी करने से पहले अपने डॉक्टर से पूछें।",
+  },
+] as const)(
+  "an unchecked improving trend keeps the $locale advice without the improvement claim",
+  async ({ locale, claim, advice }) => {
+    network(
+      () => ({
+        ...trend,
+        comparisonUnchecked: true,
+        direction: "improving",
+        change: { absolute: -1.6, percent: -30.2 },
+        suggestion: `${claim} ${advice}`,
+        points: [point("r1", "2026-02-03", 5.3), point("r2", "2026-08-04", 3.7)],
+      }),
+      missing,
+    );
+    await renderApp("/trends/tsh", { locale });
+
+    const suggestion = await screen.findByTestId("trend-detail-suggestion");
+    expect(suggestion.textContent).toContain(advice);
+    expect(suggestion.textContent).not.toContain(claim);
+  },
+);
+
 test("a first-day conflict keeps worsening and links to the report", async () => {
   const first = {
     ...point("r1", "2026-02-03", 2.1),

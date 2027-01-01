@@ -1,3 +1,4 @@
+import { ComparisonCaveat } from "@/common/components/comparison-caveat";
 import { Section } from "@/common/components/section";
 import { ValueChart } from "@/common/components/value-chart";
 import { useT } from "@/common/hooks/use-locale";
@@ -14,6 +15,7 @@ type TrajectoryPoint = {
   value: number;
   status: Status;
   current: boolean;
+  comparisonUnchecked?: true;
 };
 
 type TrajectoryProps = {
@@ -37,7 +39,8 @@ export function Trajectory({
   const index = points.findIndex((point) => point.current);
   const current = points[index];
   const previous = points[index - 1];
-  const change = current && previous && (
+  const unchecked = current?.comparisonUnchecked === true;
+  const change = !unchecked && current && previous && (
     <p className="text-sm text-muted-foreground">
       <span className="font-mono font-medium text-foreground">
         {formatDelta(current.value, previous.value, precision)}
@@ -66,6 +69,7 @@ export function Trajectory({
       ) : (
         <div data-card className="space-y-3 rounded-xl border bg-card p-5 lg:p-6">
           {change && <div className="lg:hidden">{change}</div>}
+          {unchecked && <ComparisonCaveat className="block text-sm text-muted-foreground" />}
           <ValueChart
             points={points}
             currentLabel={currentLabel}

@@ -3,15 +3,7 @@ import { getT } from "@/common/hooks/use-locale";
 import { trendsMessages } from "@/config/messages/trends";
 import { markersMessages } from "@/config/messages/markers";
 import { formatValue, roundedDelta } from "@/modules/markers";
-import { uniqueLabels } from "@/modules/reports";
-import type {
-  Change,
-  ReportHeader,
-  TrendDetail,
-  TrendItem,
-  TrendSearch,
-  TrendSort,
-} from "../types";
+import type { Change, TrendDetail, TrendItem, TrendSearch, TrendSort, Trends } from "../types";
 
 /** Returns the unit to print, or nothing for a ratio. */
 export function displayUnit(unit: string | null) {
@@ -28,6 +20,7 @@ export function roundsToNoChange(delta: number, precision: number) {
 
 export function displayDirection({
   change,
+  comparisonUnchecked,
   precision,
   direction,
   conflicting,
@@ -36,6 +29,7 @@ export function displayDirection({
   category,
   points,
 }: TrendItem | TrendDetail) {
+  if (comparisonUnchecked === true) return direction === "worsening" ? direction : null;
   if (conflicting || conflictDirection === null || (!change && textConflicts?.length)) {
     return direction === "worsening" ? direction : null;
   }
@@ -159,20 +153,16 @@ export function readingKey({
   ]);
 }
 
-export function displayedValueCount({ points, unit, textConflicts }: TrendItem) {
-  if (!textConflicts?.length) return points.length;
-  const numeric = points.flatMap((point) => [
-    readingKey(point.conflict?.primary ?? { ...point, unit }),
-    ...point.sameDay.map((reading) => readingKey({ ...reading, unit })),
-    ...(point.conflict?.readings ?? []).map(readingKey),
-  ]);
-  const disputed = textConflicts.flatMap(({ readings, textReadings }) => [
-    ...readings.map(readingKey),
-    ...(textReadings ?? []),
-  ]);
-  return new Set([...numeric, ...disputed]).size;
-}
-
-export function reportLabels(reports: ReportHeader[]) {
-  return uniqueLabels(reports, "compare");
+export function trendMarkers(data: Trends | null | undefined) {
+  if (!data) return null;
+  const items = [
+    ...data.markers,
+    ...(data.conflictMarkers ?? []),
+    ...(data.textConflictMarkers ?? []),
+  ];
+  const hasUncertainty =
+    !!(data.latestConflictKeys?.length || data.textConflictMarkers?.length) ||
+    items.some((item) => item.conflictDirection === null) ||
+    data.markers.some((item) => item.comparisonUnchecked === true);
+  return { items, hasUncertainty };
 }

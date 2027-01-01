@@ -105,6 +105,7 @@ export function MarkerContainer() {
               value: point.value,
               status: point.status,
               current: point.reportId === report.id,
+              comparisonUnchecked: point.comparisonUnchecked,
             }))}
             band={marker.calibratedRange}
             unit={unit}
