@@ -374,9 +374,8 @@ function reviewConflicts(
   { series, readings, studyDays }: Awaited<ReturnType<typeof loadSeries>>,
   from: string,
 ) {
-  let hasConflicts = false;
   const byMarker = new Map<string, string[]>();
-  if (!readings) return { conflicts: [], hasConflicts };
+  if (!readings) return [];
   const keys = new Set([...readings.keys(), ...(studyDays?.keys() ?? [])]);
   for (const key of keys) {
     if (!studyDays?.has(key) && (readings.get(key)?.length ?? 0) < 2) continue;
@@ -388,22 +387,26 @@ function reviewConflicts(
     dates.push(date);
     byMarker.set(markerKey, dates);
   }
-  const conflicts = series.flatMap((item) => {
+  return series.flatMap((item) => {
     const { markerKey, name } = item;
     const dates = byMarker.get(markerKey);
     if (!dates) return [];
-    const includeText =
+    const legacyIncludesText =
       hasTrendPoints(item) &&
       !dates.some((date) => watchConflict(readings, markerKey, date, false));
     const days = dates.sort().flatMap((date) => {
       const groups = studyDays?.get(`${markerKey}:${date}`)?.values();
-      const conflict = watchConflict(readings, markerKey, date, includeText, groups);
-      hasConflicts ||= !!(conflict || (!includeText && watchConflict(readings, markerKey, date)));
-      return conflict ? [conflict] : [];
+      const existing = watchConflict(readings, markerKey, date, legacyIncludesText, groups);
+      const withText = legacyIncludesText ? undefined : watchConflict(readings, markerKey, date);
+      if (!withText?.textReadings) return existing ? [existing] : [];
+      if (!existing) return [withText];
+
+      const seen = new Set(existing.readings.map((reading) => JSON.stringify(reading)));
+      const added = withText.readings.filter((reading) => !seen.has(JSON.stringify(reading)));
+      return [{ ...withText, readings: [...existing.readings, ...added] }];
     });
     return days.length ? [{ markerKey, name, days }] : [];
   });
-  return { conflicts, hasConflicts };
 }
 
 async function loadReview(userId: string, profileId: string) {
@@ -417,14 +420,20 @@ async function loadReview(userId: string, profileId: string) {
   const reportIds = reports
     .filter((report) => visitDate(report) >= review.from)
     .map(({ id }) => id);
-  const { conflicts, hasConflicts } = reviewConflicts(loaded, review.from);
+  const conflicts = reviewConflicts(loaded, review.from);
   return {
     review,
     currentRiskOnly,
     reportIds,
-    hasConflicts,
+    hasConflicts: conflicts.length > 0,
     presentation: { ...(conflicts.length > 0 && { conflicts }) },
   };
+}
+
+function pausedConflictIntro({
+  conflicts,
+}: Awaited<ReturnType<typeof loadReview>>["presentation"]) {
+  return conflicts ? null : ["We paused the intro because readings disagreed."];
 }
 
 /** Hash model, prompt and facts so changed inputs invalidate the intro. */
@@ -459,7 +468,8 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     const { review, reportIds, presentation, hasConflicts } = loaded;
     const conflict = hadConflicts || hasConflicts;
     if (needsEngineIntro(loaded)) {
-      return { ...review, ...presentation, intro: conflict ? null : engineIntro(loaded) };
+      const intro = conflict ? pausedConflictIntro(presentation) : engineIntro(loaded);
+      return { ...review, ...presentation, intro };
     }
     const facts = reviewFacts(review);
     const hash = introHash(model, facts);
@@ -479,10 +489,16 @@ export async function writeYearReviewIntro(userId: string, profileId: string) {
     }
 
     if (conflict) {
-      if (pending.value === undefined) return { ...review, ...presentation, intro: null };
+      if (pending.value === undefined) {
+        return { ...review, ...presentation, intro: pausedConflictIntro(presentation) };
+      }
       await save(pending.value);
       const latest = await loadReview(userId, profileId);
-      return { ...latest.review, ...latest.presentation, intro: null };
+      return {
+        ...latest.review,
+        ...latest.presentation,
+        intro: pausedConflictIntro(latest.presentation),
+      };
     }
 
     const stored = await cachedIntro(profileId, loaded, hash);
