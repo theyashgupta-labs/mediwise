@@ -43,6 +43,8 @@ const store = vi.hoisted(() => {
   type HistoryRow = Omit<Marker, "markerKey" | "status"> & {
     markerKey: string;
     status: Marker["status"] | null;
+    studyId?: string;
+    performedAt?: string | null;
   };
   const historyRows = new Map<string, HistoryRow[]>();
   const reports: Report[] = [];
@@ -1123,6 +1125,75 @@ test.each([false, true])(
     }
   },
 );
+
+const ecgVisit = "2026-01-10";
+const ecgPerformed = "2026-01-11";
+
+function ecgHistory(studyId: string, value: number, performedAt: string | null, unit = "bpm") {
+  return {
+    ...marker("heart_rate", value, value >= 150 ? "risk" : "optimal"),
+    studyId,
+    performedAt,
+    unit,
+  };
+}
+
+test.each([
+  ["the same performed day", ecgPerformed, ecgPerformed, "bpm", true],
+  ["the report day", ecgVisit, ecgVisit, "bpm", true],
+  ["missing performed dates", null, null, "bpm", true],
+  ["different performed days", ecgPerformed, "2026-01-12", "bpm", false],
+  ["incompatible units", ecgPerformed, ecgPerformed, "ms", false],
+] as const)(
+  "Home handles study-only ECG readings with %s",
+  async (_, firstDay, secondDay, unit, disputed) => {
+    store.reports.push(done("earlier", "2026-01-02", 80), done("ecg", ecgVisit, 80));
+    store.historyRows.set("earlier", [ecgHistory("early", 150, null)]);
+    store.historyRows.set("ecg", [
+      ecgHistory("normal", 72, firstDay),
+      ecgHistory("risk", 150, secondDay, unit),
+    ]);
+
+    const warning = { markerKey: "heart_rate", name: "Heart rate on the ECG", date: ecgVisit };
+    expect((await body()).conflicts).toEqual(
+      disputed ? { markers: [warning], clearedPatterns: [] } : undefined,
+    );
+  },
+);
+
+test("Home keeps the report-day warning with two performed-day disagreements and a newer clean study", async () => {
+  store.reports.push(done("ecg", ecgVisit, 80), done("newer", "2026-01-20", 80));
+  store.historyRows.set("ecg", [
+    ecgHistory("report-normal", 65, ecgVisit),
+    ecgHistory("report-risk", 155, ecgVisit),
+    ecgHistory("first-normal", 72, ecgPerformed),
+    ecgHistory("first-risk", 150, ecgPerformed),
+    ecgHistory("second-normal", 76, "2026-01-12"),
+    ecgHistory("second-risk", 160, "2026-01-12"),
+  ]);
+  const markers = [{ markerKey: "heart_rate", name: "Heart rate on the ECG", date: ecgVisit }];
+  expect((await body()).conflicts).toEqual({ markers, clearedPatterns: [] });
+
+  store.historyRows.set("newer", [ecgHistory("clean", 72, "2026-01-21")]);
+  expect((await body()).conflicts).toEqual({ markers, clearedPatterns: [] });
+});
+
+test("Home leaves an older performed-day disagreement out after a newer clean ECG", async () => {
+  store.reports.push(done("ecg", ecgVisit, 80), done("newer", "2026-01-20", 80));
+  store.historyRows.set("ecg", [
+    ecgHistory("normal", 72, ecgPerformed),
+    ecgHistory("risk", 150, ecgPerformed),
+  ]);
+  store.historyRows.set("newer", [ecgHistory("clean", 72, "2026-01-21")]);
+  expect((await body()).conflicts).toBeUndefined();
+});
+
+test("Home leaves studies from different reports out of the same performed-day group", async () => {
+  store.reports.push(done("first", ecgVisit, 80), done("second", ecgVisit, 80));
+  store.historyRows.set("first", [ecgHistory("normal", 72, ecgPerformed)]);
+  store.historyRows.set("second", [ecgHistory("risk", 150, ecgPerformed)]);
+  expect((await body()).conflicts).toBeUndefined();
+});
 
 test("an active thyroid pattern qualifies a disputed optimal reading", async () => {
   const latest = glucoseOnly("latest", "2026-06-11");
